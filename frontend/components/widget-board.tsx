@@ -22,12 +22,14 @@ type Resize = {
   edge: Edge;
   pointerId: number;
   handle: HTMLDivElement;
+  card: HTMLElement;
   startX: number;
   startY: number;
   x: number;
   y: number;
   width: number;
   height: number;
+  renderedHeight: number;
   columns: number;
   track: number;
   gap: number;
@@ -81,13 +83,32 @@ function previewSize(drag: Resize) {
   const { width, height, track, gap, edge, widget } = drag;
   const horizontal = !drag.mobile && edge !== "bottom";
   const vertical = edge === "bottom" || edge === "corner";
-  const delta = (drag.x - drag.startX) * (edge === "left" ? -1 : 1);
+  const deltaX = (drag.x - drag.startX) * (edge === "left" ? -1 : 1);
+  const deltaY = drag.y - drag.startY;
+  const columns = horizontal
+    ? clamp(Math.round((width + deltaX + gap) / track), minColumns(widget), drag.maxColumns)
+    : drag.columns;
+  const heightAtPointer = drag.renderedHeight + deltaY;
   return {
-    width: horizontal
-      ? clamp(width + delta, track * minColumns(widget) - gap, track * drag.maxColumns - gap)
-      : width,
-    height: vertical ? clamp(height + drag.y - drag.startY, MIN_HEIGHT, Math.max(height, MAX_HEIGHT)) : height,
+    columns,
+    width: columns === drag.columns ? width : track * columns - gap,
+    height: vertical && Math.abs(deltaY) >= 2
+      ? clamp(Math.round(deltaY > 0 ? heightAtPointer : Math.min(height, heightAtPointer)), MIN_HEIGHT, MAX_HEIGHT)
+      : height,
   };
+}
+
+function WidgetFace({ widget, openDetails }: { widget: OverviewWidget; openDetails?: () => void }) {
+  return <div className="widget-card-main">
+    <div className="widget-card-heading">
+      <h2>{widget.title}</h2>
+      {widget.details && (openDetails ? <button type="button" className="widget-detail-control"
+        aria-label={`Подробности: ${widget.title}`} title="Открыть подробности" onClick={openDetails}>
+        <ArrowUpRight size={17} aria-hidden />
+      </button> : <span className="widget-detail-control" aria-hidden><ArrowUpRight size={17} /></span>)}
+    </div>
+    <div className="widget-card-content">{widget.content}</div>
+  </div>;
 }
 
 function edgeName(edge: Edge, title: string) {
@@ -102,6 +123,7 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
   const [ready, setReady] = useState(false);
   const [chooser, setChooser] = useState(false);
   const [detailId, setDetailId] = useState<string>();
+  const [previewWidget, setPreviewWidget] = useState<OverviewWidget>();
   const board = useRef<HTMLDivElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -136,9 +158,12 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
 
   function startResize(event: PointerEvent<HTMLDivElement>, widget: OverviewWidget, state: WidgetState, edge: Edge) {
     const grid = board.current;
-    const outline = preview.current;
-    const card = event.currentTarget.closest(".widget-card")?.getBoundingClientRect();
-    if (event.button !== 0 || drag.current || !card || !grid || !outline) return;
+    const overlay = preview.current;
+    const cardElement = event.currentTarget.closest<HTMLElement>(".widget-card");
+    const face = cardElement?.querySelector(".widget-card-main");
+    if (event.button !== 0 || drag.current || !cardElement || !face || !grid || !overlay) return;
+    const card = cardElement.getBoundingClientRect();
+    const renderedHeight = face.getBoundingClientRect().height + cardElement.offsetHeight - cardElement.clientHeight;
     const bounds = grid.getBoundingClientRect();
     if (!bounds.width) return;
     const mobile = window.matchMedia(narrow).matches;
@@ -149,15 +174,17 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
     event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = {
-      widget, edge, pointerId: event.pointerId, handle: event.currentTarget,
+      widget, edge, pointerId: event.pointerId, handle: event.currentTarget, card: cardElement,
       startX: event.pageX, startY: event.pageY, x: event.pageX, y: event.pageY,
-      width: card.width, height: card.height, columns: state.width, track, gap, maxColumns, mobile,
+      width: card.width, height: state.height, renderedHeight, columns: state.width, track, gap, maxColumns, mobile,
     };
-    Object.assign(outline.style, {
+    Object.assign(overlay.style, {
       left: `${card.left - bounds.left}px`, top: `${card.top - bounds.top}px`,
-      width: `${card.width}px`, height: `${card.height}px`, transform: "none",
+      width: `${card.width}px`, transform: "none",
     });
-    outline.hidden = false;
+    overlay.style.setProperty("--widget-height", `${state.height}px`);
+    cardElement.dataset.resizeSource = "";
+    setPreviewWidget(widget);
     grid.dataset.resizing = edge;
   }
 
@@ -170,10 +197,13 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
     frame.current = requestAnimationFrame(() => {
       frame.current = null;
       const resize = drag.current;
-      if (!resize || !preview.current) return;
+      const overlay = preview.current;
+      if (!resize || !overlay) return;
       const { width, height } = previewSize(resize);
       const offset = resize.edge === "left" ? resize.width - width : 0;
-      preview.current.style.transform = `translate3d(${offset}px, 0, 0) scale(${width / resize.width}, ${height / resize.height})`;
+      overlay.style.width = `${width}px`;
+      overlay.style.setProperty("--widget-height", `${height}px`);
+      overlay.style.transform = `translateX(${offset}px)`;
     });
   }
 
@@ -185,7 +215,8 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
       cancelAnimationFrame(frame.current);
       frame.current = null;
     }
-    if (preview.current) preview.current.hidden = true;
+    setPreviewWidget(undefined);
+    delete resize.card.dataset.resizeSource;
     if (board.current) delete board.current.dataset.resizing;
     if (resize.handle.hasPointerCapture(resize.pointerId)) resize.handle.releasePointerCapture(resize.pointerId);
     if (!event) return;
@@ -194,25 +225,27 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
     const size = previewSize(resize);
     const patch: Partial<WidgetState> = {};
     if (!resize.mobile && resize.edge !== "bottom" && Math.abs(resize.x - resize.startX) >= 2) {
-      const columns = Math.round((size.width + resize.gap) / resize.track);
-      if (columns !== resize.columns) patch.width = columns;
+      if (size.columns !== resize.columns) patch.width = size.columns;
     }
-    if ((resize.edge === "bottom" || resize.edge === "corner") && Math.abs(resize.y - resize.startY) >= 2) {
-      patch.height = clamp(Math.round(size.height), MIN_HEIGHT, MAX_HEIGHT);
-    }
+    if (size.height !== resize.height) patch.height = size.height;
     if (Object.keys(patch).length) update(resize.widget, patch);
   }
 
+  function cancelResize(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerId === drag.current?.pointerId) finishResize();
+  }
+
   function resizeWithKeyboard(event: KeyboardEvent<HTMLDivElement>, widget: OverviewWidget, state: WidgetState, edge: Edge) {
-    if (event.key === "Escape" && drag.current) {
-      event.preventDefault();
-      finishResize();
+    if (drag.current) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        finishResize();
+      }
       return;
     }
     if ((edge === "bottom" || edge === "corner") && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
-      const height = event.currentTarget.closest(".widget-card")?.getBoundingClientRect().height ?? state.height;
-      update(widget, { height: clamp(Math.round(height + (event.key === "ArrowDown" ? 20 : -20)), MIN_HEIGHT, MAX_HEIGHT) });
+      update(widget, { height: clamp(state.height + (event.key === "ArrowDown" ? 20 : -20), MIN_HEIGHT, MAX_HEIGHT) });
     }
     if (edge !== "bottom" && (event.key === "ArrowRight" || event.key === "ArrowLeft") && !window.matchMedia(narrow).matches) {
       event.preventDefault();
@@ -251,16 +284,8 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
       {visible.map(widget => {
         const state = settings[widget.id] ?? initial(widget);
         const style = { "--widget-width": state.width, "--widget-height": `${state.height}px` } as CSSProperties;
-        return <section className="widget-card" key={widget.id} style={style} aria-label={widget.title} data-widget-id={widget.id}
-          data-default-height={state.height === initial(widget).height ? "" : undefined}>
-          <div className="widget-card-heading">
-            <h2>{widget.title}</h2>
-            {widget.details && <button type="button" className="widget-detail-control"
-              aria-label={`Подробности: ${widget.title}`} title="Открыть подробности" onClick={() => setDetailId(widget.id)}>
-              <ArrowUpRight size={17} aria-hidden />
-            </button>}
-          </div>
-          <div className="widget-card-content">{widget.content}</div>
+        return <section className="widget-card" key={widget.id} style={style} aria-label={widget.title} data-widget-id={widget.id}>
+          <WidgetFace widget={widget} openDetails={() => setDetailId(widget.id)} />
           {chooser && <div className="widget-card-toolbar">
             <label className="widget-width-control">Ширина <select aria-label={`Ширина: ${widget.title}`} value={state.width}
               onChange={event => update(widget, { width: Number(event.target.value) })}>
@@ -282,10 +307,12 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
             aria-valuemax={edge === "bottom" ? MAX_HEIGHT : edge === "corner" ? undefined : COLUMNS}
             onKeyDown={event => resizeWithKeyboard(event, widget, state, edge)}
             onPointerDown={event => startResize(event, widget, state, edge)} onPointerMove={moveResize}
-            onPointerUp={finishResize} onPointerCancel={() => finishResize()} onLostPointerCapture={() => finishResize()} />)}
+            onPointerUp={finishResize} onPointerCancel={cancelResize} onLostPointerCapture={cancelResize} />)}
         </section>;
       })}
-      <div ref={preview} className="widget-resize-preview" data-resize-preview hidden aria-hidden />
+      <div ref={preview} className="widget-card widget-resize-preview" data-resize-preview hidden={!previewWidget} inert aria-hidden>
+        {previewWidget && <WidgetFace widget={previewWidget} />}
+      </div>
     </div>
     <dialog ref={dialog} className="widget-detail" aria-labelledby="widget-detail-title" onClose={() => setDetailId(undefined)}
       onClick={event => {

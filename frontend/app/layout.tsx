@@ -5,6 +5,7 @@ import "./globals.css";
 import "./insights.css";
 import "./widgets.css";
 import "./overview.css";
+import "./leadership.css";
 
 export const metadata: Metadata = {
   title: "DATA PULSE — RFM-аналитика",
