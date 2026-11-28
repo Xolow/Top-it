@@ -4,8 +4,10 @@ import os
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
 
+from .analytics_store import export_analytics_store
+from .backtest import build_backtest
 from .hypotheses import explain_hypothesis
 from .pipeline import connect
 from .monthly import monthly_comparison
@@ -27,6 +29,7 @@ def export_dashboard(client, destination=Path("output/frontend.json")):
     currency = source_currency(quality)
     unit = analysis_unit(quality)
     dates = rows("SELECT DISTINCT as_of FROM household_rfm WHERE run_id={run:String} ORDER BY as_of", run=run)
+    validation = build_backtest(client, quality, run, [item["as_of"] for item in dates]) if quality.get("windows") else {}
     snapshots = {}
     for item in dates:
         day = item["as_of"]
@@ -38,9 +41,9 @@ def export_dashboard(client, destination=Path("output/frontend.json")):
         people = select(f"""SELECT toString(household_id) AS id, baseline_frequency AS base,
             current_frequency AS now, recency_days AS pause, typical_interval_days AS interval_days,
             segment, monetary AS total, average_check AS avg, risk_reasons AS reason,
-            frequency, baseline_spend FROM ({vip})""")
+            frequency, baseline_spend, current_spend FROM ({vip})""")
         details = {}
-        people = [convert_money(person, "total", "avg", "baseline_spend", currency=currency) for person in people]
+        people = [convert_money(person, "total", "avg", "baseline_spend", "current_spend", currency=currency) for person in people]
         for person in people:
             person["interval"] = person.pop("interval_days")
             details[person["id"]] = {"visits": [], "categories": []}
@@ -103,7 +106,8 @@ def export_dashboard(client, destination=Path("output/frontend.json")):
             segments=segments, hypotheses=hypotheses,
             details=details, trend=trend, actions=actions,
             evidence={a["evidence_key"]:a["observed_result"] for a in actions},
-            comparison=monthly_comparison(client, quality, day, str(run)))
+            comparison=monthly_comparison(client, quality, day, str(run)),
+            validation=validation.get(str(day)))
     if not snapshots or rows("SELECT run_id, published_at FROM active_publication") != [identity]:
         raise RuntimeError("Публикация изменилась или не содержит срезов. Повторите экспорт.")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -113,15 +117,18 @@ def export_dashboard(client, destination=Path("output/frontend.json")):
         if isinstance(value, date):
             return value.isoformat()
         raise TypeError(type(value).__name__)
-    with NamedTemporaryFile(dir=destination.parent, mode="w", encoding="utf8", delete=False) as tmp:
-        temp = Path(tmp.name)
-        try:
-            json.dump(snapshots, tmp, ensure_ascii=False, default=encode, allow_nan=False)
-        except BaseException:
-            tmp.close()
-            temp.unlink(missing_ok=True)
-            raise
-    os.replace(temp, destination)
+    with TemporaryDirectory(dir=destination.parent) as directory:
+        staged_snapshot = Path(directory) / destination.name
+        with staged_snapshot.open("w", encoding="utf8") as stream:
+            json.dump(snapshots, stream, ensure_ascii=False, default=encode, allow_nan=False)
+        if validation:
+            store_name = f"analytics-{run}.sqlite.gz"
+            staged_store = Path(directory) / store_name
+            export_analytics_store(client, run, staged_store)
+            if rows("SELECT run_id, published_at FROM active_publication") != [identity]:
+                raise RuntimeError("Публикация изменилась во время экспорта аналитики. Повторите экспорт.")
+            os.replace(staged_store, destination.parent / store_name)
+        os.replace(staged_snapshot, destination)
 
 
 if __name__ == "__main__":

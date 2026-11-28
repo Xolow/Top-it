@@ -203,7 +203,7 @@ test("Мобильная вёрстка, крупный текст и перех
       await seen(page.getByRole("heading", { name: `${active.source === "Complete Journey 2.0" && active.comparison ? "Человек" : active.analysis_unit === "client" ? "Клиент" : "Домохозяйство"} #${client}` }));
       for (const [name, heading] of [
         ["Корзины", "Состав последнего чека"], ["Удержание", "Гипотезы об изменении покупок"],
-        ["Обзор", "Уходящие лидеры"],
+        ["Обзор", "Что изменило выручку"],
       ]) {
         await nav(page, name).click();
         await seen(page.getByRole("heading", { name: heading }));
@@ -225,7 +225,7 @@ test("Отсутствующая и повреждённая публикаци�
       await seen(page.getByText(/Не удалось прочитать публикацию/));
       await replaceSnapshot();
       await page.getByRole("button", { name: "Повторить" }).click();
-      await seen(page.getByRole("heading", { name: "Сравнение месяцев", exact: true }));
+      await seen(exact(page, `Источник данных · ${active.source}`));
     });
   } finally { await replaceSnapshot(); }
 });
@@ -238,7 +238,7 @@ const precedingDate = value => { const date = new Date(value + "T00:00:00Z"); da
 
 async function assertMonthPanel(page, slice) {
   const c = slice.comparison;
-  const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Сравнение месяцев", exact: true }) });
+  const panel = page.locator("section.report-panel").filter({ has: page.getByRole("heading", { name: "Сравнение месяцев", exact: true }) });
   const text = normalized(await panel.innerText());
   assert.ok(text.includes(`${dateLabel(c.baseline_start)}–${dateLabel(precedingDate(c.current_start))}`));
   assert.ok(text.includes(`${dateLabel(c.current_start)}–${dateLabel(precedingDate(c.cutoff))}`));
@@ -267,11 +267,18 @@ async function checkMonthSnapshot() {
   assert.ok(client, "Нет покупателя с деталями");
   await offlineBrowser(1440, async page => {
     await page.goto(route("overview", active.day, client));
-    await seen(page.getByRole("heading", { name: "Уходящие лидеры", exact: true }));
+    await seen(exact(page, `Источник данных · ${active.source}`));
+    await page.getByRole("button", { name: "Добавить виджет" }).click();
+    await page.getByRole("checkbox", { name: "Сравнение месяцев" }).check();
+    await page.getByRole("button", { name: "Добавить виджет" }).click();
+    await page.getByRole("button", { name: "Подробности: Сравнение месяцев" }).click();
     await assertMonthPanel(page, active);
+    await page.getByRole("button", { name: "Закрыть подробности" }).click();
     if (active.source === "Complete Journey 2.0") {
       await seen(exact(page, "Покупатели считаются по анонимным ID. Один ID может объединять покупки семьи."));
+      await page.getByRole("button", { name: "Подробности: Показатели VIP" }).click();
       await seen(exact(page, "VIP-покупатели"));
+      await page.getByRole("button", { name: "Закрыть подробности" }).click();
       await nav(page, "Клиенты").click();
       await seen(page.getByRole("heading", { name: `Человек #${client}` }));
       await seen(page.getByRole("table", { name: "Таблица RFM покупателей" }));
@@ -297,16 +304,192 @@ async function checkMonthSnapshot() {
       await nav(page, "Удержание").click();
       assert.doesNotMatch(await page.locator("#report-main").innerText(), /домохозяйств/i);
       await nav(page, "Обзор").click();
-      await seen(page.getByRole("heading", { name: "Сравнение месяцев", exact: true }));
+      await seen(page.getByRole("button", { name: "Подробности: Сравнение месяцев" }));
     }
-    const pairLabel = (slice) => `${monthLabel(slice.comparison.baseline_start)} — ${monthLabel(slice.comparison.current_start)}`;
-    await page.getByRole("button", { name: pairLabel(active), exact: true }).click();
+    const pairLabel = slice => `${monthLabel(slice.comparison.baseline_start)} — ${monthLabel(slice.comparison.current_start)}`;
+    await page.locator(".month-menu-button").click();
     const months = page.getByRole("listbox", { name: "Сравнение месяцев" });
     assert.equal(await months.getByRole("option", { name: pairLabel(active), exact: true }).getAttribute("aria-selected"), "true");
     const next = activeSlices.find(slice => slice.day !== active.day && slice.comparison && slice.source === active.source);
     assert.ok(next, "Нет второго сравнения");
     await months.getByRole("option", { name: pairLabel(next), exact: true }).click();
     await page.waitForURL(url => url.searchParams.get("date") === next.day);
+    await page.getByRole("button", { name: "Подробности: Сравнение месяцев" }).click();
     await assertMonthPanel(page, next);
   });
 }
+
+test("Историческая проверка, приоритеты и воспроизводимые выгрузки", async () => {
+  const april = activeSlices.find(slice => slice.day === "2017-04-30");
+  assert.ok(april?.validation, "Нужен обновлённый снимок с исторической проверкой");
+  const eligible = activeSlices.filter(slice => slice.validation?.available);
+  assert.equal(eligible.length, 9);
+  for (const strategy of ["rfm", "recency"]) {
+    assert.equal(eligible.reduce((n, slice) => n + slice.validation[strategy].selected, 0), 692);
+    assert.equal(eligible.reduce((n, slice) => n + slice.validation[strategy].no_purchase, 0), strategy === "rfm" ? 31 : 40);
+    assert.equal(eligible.reduce((n, slice) => n + slice.validation[strategy].lower_frequency, 0), strategy === "rfm" ? 257 : 222);
+  }
+  assert.equal(activeSlices.find(slice => slice.day === "2017-11-30").validation.available, false);
+  await offlineBrowser(1440, async page => {
+    await page.goto(route("overview", april.day));
+    await page.getByRole("group", { name: "Группа покупателей" }).getByRole("link", { name: "Покупали в обоих месяцах" }).click();
+    await page.getByRole("button", { name: "Подробности: Что изменило выручку" }).click();
+    const explanation = page.locator("section").filter({ has: page.getByRole("heading", { name: "Что изменило выручку" }) });
+    await seen(explanation.getByText(/\+0,94%/));
+    await page.getByRole("button", { name: "Закрыть подробности" }).click();
+    await nav(page, "Проверка риска").click();
+    const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Историческая проверка сигналов" }) });
+    await seen(panel.getByText(/257 из 692/));
+    await seen(panel.getByText(/222 из 692/));
+    await seen(panel.getByText(/покупатель × срез/).first());
+    await seen(panel.getByText("Не включён в итог"));
+    await panel.getByRole("group", { name: "Цель проверки" }).getByRole("link", { name: "Нет покупок за 28 дней" }).click();
+    await seen(panel.getByText(/31 из 692/));
+    await seen(panel.getByText(/40 из 692/));
+    await panel.getByRole("link", { name: /Открыть приоритеты/ }).click();
+    await seen(page.getByRole("heading", { name: "Приоритетные покупатели" }));
+    await page.getByRole("group", { name: "Способ отбора" }).getByRole("link", { name: "Давность покупки" }).click();
+    await page.getByLabel("Сортировка").selectOption("id");
+    const table = page.getByRole("table", { name: "Приоритетные покупатели" });
+    const first = table.locator("tbody tr").first();
+    const personId = (await first.locator("th").innerText()).trim().slice(1);
+    await page.getByLabel("Поиск по ID").fill(personId);
+    await page.getByRole("button", { name: "Найти" }).click();
+    await page.waitForURL(url => url.searchParams.get("q") === personId);
+    const visible = await table.locator("tbody tr").all();
+    const visibleIds = [];
+    for (const row of visible) visibleIds.push((await row.locator("th").innerText()).trim().slice(1));
+    assert.ok(visibleIds.length > 0 && visibleIds.every(id => id.includes(personId)));
+    const xlsxResponse = await page.request.get(new URL(await page.getByRole("link", { name: "Скачать XLSX" }).getAttribute("href"), origin).href);
+    assert.equal(xlsxResponse.status(), 200);
+    const { default: ExcelJS } = await import("exceljs");
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await xlsxResponse.body());
+    const sheet = workbook.getWorksheet("Приоритеты");
+    const sheetRows = [];
+    sheet.eachRow((row, number) => { if (number >= 12) sheetRows.push(row.values.slice(1)); });
+    assert.deepEqual(sheetRows.map(row => row[0]), visibleIds);
+    assert.equal(typeof sheetRows[0][0], "string");
+    assert.equal(typeof sheetRows[0][2], "number");
+    assert.equal(sheetRows[0][2], Number(normalized(await visible[0].locator("td").nth(1).innerText()).replace(/\s/g, "")));
+    const csvResponse = await page.request.get(new URL(await page.getByRole("link", { name: "Скачать CSV" }).getAttribute("href"), origin).href);
+    assert.equal(csvResponse.status(), 200);
+    const csv = await csvResponse.text();
+    assert.ok(csv.startsWith("\uFEFF"));
+    const csvData = csv.split("\r\n").slice(11).filter(Boolean);
+    assert.deepEqual(csvData.map(row => row.match(/^"(\d+)"/)?.[1]), visibleIds);
+    await first.locator("th a").click();
+    await seen(page.getByRole("heading", { name: `Человек #${personId}` }));
+    await nav(page, "Корзины").click();
+    const receipts = page.getByRole("table", { name: "Товарные строки чека" });
+    if (await page.locator(".basket-lines summary").count()) await page.locator(".basket-lines summary").click();
+    await seen(receipts);
+    assert.deepEqual(await receipts.getByRole("columnheader").allTextContents(), ["id_строки", "номер_чека", "дата_время", "точка_питания", "блюдо", "категория", "количество", "цена_за_единицу", "сумма_строки"]);
+    await page.goBack();
+    await page.goBack();
+    await seen(page.getByRole("heading", { name: "Приоритетные покупатели" }));
+    assert.equal(new URL(page.url()).searchParams.get("q"), personId);
+    const storeId = "292";
+    await page.goto(origin + "/?" + new URLSearchParams({ section: "priorities", date: april.day, store: storeId, category: "Говядина", strategy: "recency", sort: "id" }));
+    await seen(page.getByRole("heading", { name: "Приоритетные покупатели" }));
+    await seen(page.getByText(`магазин ${storeId}`, { exact: false }));
+    const scopedUrl = new URL(await page.getByRole("link", { name: "Скачать XLSX" }).getAttribute("href"), origin);
+    assert.equal(scopedUrl.searchParams.get("store"), storeId);
+    const scopedResponse = await page.request.get(scopedUrl.href);
+    assert.equal(scopedResponse.status(), 200);
+    const scopedWorkbook = new ExcelJS.Workbook();
+    await scopedWorkbook.xlsx.load(await scopedResponse.body());
+    const scopedSheet = scopedWorkbook.getWorksheet("Приоритеты");
+    assert.equal(String(scopedSheet.getRow(3).getCell(2).value), storeId);
+    const scopedIds = [];
+    scopedSheet.eachRow((row, number) => { if (number >= 12) scopedIds.push(row.getCell(1).value); });
+    const scopedVisible = await page.getByRole("table", { name: "Приоритетные покупатели" }).locator("tbody tr th").allTextContents();
+    assert.deepEqual(scopedIds, scopedVisible.map(value => value.trim().slice(1)));
+    await page.goto(origin + "/?" + new URLSearchParams({ section: "overview", date: april.day, store: "3064" }));
+    await page.getByRole("button", { name: "Подробности: Что изменило выручку" }).click();
+    const oneSided = page.locator("section").filter({ has: page.getByRole("heading", { name: "Что изменило выручку" }) });
+    await seen(oneSided.getByText(/недоступно/).first());
+    await page.goto(origin + "/?" + new URLSearchParams({ section: "overview", date: april.day, store: "9999999" }));
+    await page.getByRole("button", { name: "Подробности: Что изменило выручку" }).click();
+    await seen(page.getByText("В выбранном магазине и категории за эти месяцы покупок нет."));
+    assert.equal(await page.getByLabel("Магазин", { exact: true }).inputValue(), "9999999");
+    await page.goto(route("overview", "2017-11-30"));
+    await page.getByRole("button", { name: "Подробности: Что изменило выручку" }).click();
+    const amounts = await page.locator('dialog .insights-factor strong').allTextContents();
+    const cents = amounts.map(amount => Math.round(Number(amount.replace(/[\s₽]/g, "").replace(",", ".")) * 100));
+    assert.equal(cents.length, 4);
+    assert.equal(cents[0] + cents[1] + cents[2], cents[3], "Отображаемые вклады сходятся до копейки");
+  });
+});
+
+test("Виджеты обзора: компактная сетка, границы и сохранение", async () => {
+  const day = "2017-04-30";
+  await offlineBrowser(1440, async page => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(origin + "/?" + new URLSearchParams({ section: "overview", date: day, store: "292", category: "Говядина", cohort: "matched" }));
+    const cards = page.locator("[data-widget-id]");
+    await seen(cards.first());
+    assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.dataset.widgetId)), ["revenue", "vip", "validation", "frequency", "basket", "buyers"]);
+    const bottoms = await cards.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().bottom));
+    assert.ok(Math.max(...bottoms) <= 900, `Начальные карточки выходят за экран: ${Math.max(...bottoms)}`);
+    const beforeUrl = new URL(page.url()).search;
+    const card = page.locator('[data-widget-id="frequency"]');
+    const storage = () => page.evaluate(() => localStorage.getItem("srez-overview-widgets-v2"));
+    await page.getByRole("button", { name: "Добавить виджет" }).click();
+    await page.getByRole("checkbox", { name: "Сравнение месяцев" }).check();
+    await seen(page.locator('[data-widget-id="months"]'));
+    await page.getByRole("checkbox", { name: "Сравнение месяцев" }).uncheck();
+    const width = page.locator('select[aria-label="Ширина: Частота покупок"]');
+    const height = page.getByLabel("Минимальная высота: Частота покупок");
+    const dragEdge = async (edge, dx, dy, cancel = false) => {
+      const handle = card.locator(`[data-resize-edge="${edge}"]`);
+      await handle.scrollIntoViewIfNeeded();
+      const box = await handle.boundingBox();
+      assert.ok(box);
+      const initialBox = await card.boundingBox();
+      const initialStorage = await storage();
+      const initialCards = await cards.evaluateAll(nodes => nodes.map(node => { const rect = node.getBoundingClientRect(); return [rect.x, rect.y, rect.width, rect.height]; }));
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx, y + dy, { steps: 5 });
+      await seen(page.locator("[data-resize-preview]"));
+      const during = await card.boundingBox();
+      assert.equal(during.width, initialBox.width, "Ширина карточки меняется во время перетаскивания");
+      assert.equal(during.height, initialBox.height, "Высота карточки меняется во время перетаскивания");
+      assert.equal(await storage(), initialStorage, "Настройки записаны до отпускания границы");
+      assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => { const rect = node.getBoundingClientRect(); return [rect.x, rect.y, rect.width, rect.height]; })), initialCards, "Сетка изменилась во время перетаскивания");
+      if (cancel) await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await page.locator("[data-resize-preview]").waitFor({ state: "hidden" });
+      return initialBox;
+    };
+    const originalWidth = await width.inputValue();
+    await dragEdge("right", 150, 0, true);
+    assert.equal(await width.inputValue(), originalWidth);
+    await dragEdge("right", 150, 0);
+    assert.ok(Number(await width.inputValue()) > Number(originalWidth));
+    const originalHeight = await height.inputValue();
+    await dragEdge("bottom", 0, 80);
+    assert.ok(Number(await height.inputValue()) > Number(originalHeight));
+    const resizedWidth = await width.inputValue(), resizedHeight = await height.inputValue();
+    await page.reload();
+    await page.getByRole("button", { name: "Добавить виджет" }).click();
+    assert.equal(await width.inputValue(), resizedWidth);
+    assert.equal(await height.inputValue(), resizedHeight);
+    assert.equal(new URL(page.url()).search, beforeUrl);
+    await page.getByRole("button", { name: "Скрыть: Частота покупок" }).click();
+    assert.equal(await card.count(), 0);
+    await page.reload();
+    assert.equal(await card.count(), 0);
+    await page.getByRole("button", { name: "Добавить виджет" }).click();
+    await page.getByRole("button", { name: "Сбросить настройки" }).click();
+    await seen(card);
+    assert.equal(new URL(page.url()).search, beforeUrl);
+  });
+  await offlineBrowser(390, async page => {
+    await page.goto(route("overview", day));
+    await seen(page.locator('[data-widget-id="validation"]'));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), "Виджеты выходят за ширину экрана");
+  });
+});

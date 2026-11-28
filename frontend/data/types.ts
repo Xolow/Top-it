@@ -1,3 +1,5 @@
+import type { Validation } from "./insights-types";
+
 export type Person = {
   id: string;
   base: number;
@@ -10,6 +12,7 @@ export type Person = {
   reason: string;
   frequency?: number;
   baseline_spend?: number;
+  current_spend?: number;
 };
 
 export type Visit = {
@@ -125,6 +128,7 @@ export type Slice = {
   exchange_rate?: ExchangeRate | null;
   run_id?: string;
   comparison?: MonthComparison | null;
+  validation?: Validation | null;
   people: Person[];
   details: Record<string, Detail>;
   trend: { day: string; risk: number | null; active: number | null }[];

@@ -3,9 +3,13 @@ SELECT run_id, published_at, quality_json FROM publications
 ORDER BY published_at DESC, run_id DESC LIMIT 1;
 
 CREATE OR REPLACE VIEW sale_lines SQL SECURITY DEFINER AS
-SELECT run_id, source_row, household_id, basket_id, purchase_day, store_id,
-       product_id, quantity, sales_value, category, purchase_datetime
-FROM calc_sale_lines WHERE run_id = (SELECT run_id FROM active_publication);
+SELECT l.run_id AS run_id, l.source_row AS source_row, l.household_id AS household_id,
+       l.basket_id AS basket_id, l.purchase_day AS purchase_day, l.store_id AS store_id,
+       l.product_id AS product_id, l.quantity AS quantity, l.sales_value AS sales_value,
+       l.category AS category, l.purchase_datetime AS purchase_datetime, p.product_name AS product_name
+FROM calc_sale_lines AS l
+LEFT JOIN raw_products AS p ON l.run_id = p.run_id AND l.product_id = p.product_id
+WHERE l.run_id = (SELECT run_id FROM active_publication);
 
 CREATE OR REPLACE VIEW receipts SQL SECURITY DEFINER AS
 SELECT run_id, household_id, basket_id, purchase_day, store_id, line_count,
@@ -51,13 +55,12 @@ FROM calc_basket_comparison WHERE run_id = (SELECT run_id FROM active_publicatio
 CREATE OR REPLACE VIEW last_basket_lines SQL SECURITY DEFINER AS
 SELECT v.run_id AS run_id, v.as_of AS as_of, v.household_id AS household_id,
        v.basket_id AS basket_id, v.purchase_day AS purchase_day, v.store_id AS store_id,
-       l.product_id AS product_id, l.category AS category, p.product_name AS product_name, l.source_row AS source_row,
+       l.product_id AS product_id, l.category AS category, l.product_name AS product_name, l.source_row AS source_row,
        l.purchase_datetime AS purchase_datetime,
        l.quantity AS quantity, l.sales_value AS sales_value,
        l.quantity > 0 AND l.sales_value > 0 AS bought_position
 FROM household_visits AS v INNER JOIN sale_lines AS l
     ON v.run_id = l.run_id AND v.basket_id = l.basket_id
-LEFT JOIN raw_products AS p ON l.run_id = p.run_id AND l.product_id = p.product_id
 WHERE v.purchase_rank = 1;
 
 CREATE OR REPLACE VIEW hypothesis_evidence SQL SECURITY DEFINER AS

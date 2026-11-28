@@ -1,5 +1,7 @@
 import json
+from contextlib import contextmanager
 from datetime import date
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -48,6 +50,35 @@ class Reader:
         return SimpleNamespace(named_results=lambda: iter(data))
 
 
+class CalendarReader(Reader):
+    def __init__(self, comparison_totals):
+        super().__init__()
+        self.comparison_totals = comparison_totals
+
+    def query(self, sql, parameters):
+        if 'countIf(bc > 0)' in sql:
+            return SimpleNamespace(first_row=self.comparison_totals)
+        if 'SELECT DISTINCT purchase_day AS day' in sql or 'AND is_vip=1' in sql:
+            return SimpleNamespace(named_results=lambda: iter(()))
+        result = super().query(sql, parameters)
+        if 'quality_json' not in sql:
+            return result
+        data = list(result.named_results())
+        data[0]['quality_json'] = json.dumps({'currency': 'RUB', 'windows': {'2020-01-01': {
+            'baseline_start': '2019-11-01', 'current_start': '2019-12-01', 'cutoff': '2020-01-02',
+        }}})
+        return SimpleNamespace(named_results=lambda: iter(data))
+
+    @contextmanager
+    def query_rows_stream(self, sql, parameters):
+        assert parameters == {'run_id': 'run'}
+        if 'FROM sale_lines' in sql:
+            yield iter([(9007199254740994, 1, 9007199254740995, 'Грибной суп', 'SOUP', 1, Decimal('75.00'), None)])
+        else:
+            assert 'FROM receipts' in sql
+            yield iter([(9007199254740994, date(2020, 1, 1), 1, 9007199254740993, Decimal('75.00'))])
+
+
 def test_snapshot_contains_scoped_details_and_preserves_string_ids(tmp_path):
     reader = Reader()
     path = tmp_path / 'snapshot.json'
@@ -89,6 +120,32 @@ def test_changed_publication_does_not_replace_snapshot(tmp_path, change):
     with pytest.raises(RuntimeError):
         export_dashboard(Reader(changed=change), path)
     assert path.read_text() == 'old'
+
+
+@pytest.mark.parametrize('failure', ['stream interrupted', 'reactivated-run'])
+def test_failed_analytics_export_preserves_previous_pair(tmp_path, failure):
+    snapshot = tmp_path / 'frontend.json'
+    analytics = tmp_path / 'analytics-run.sqlite.gz'
+    snapshot.write_text('old snapshot')
+    analytics.write_bytes(b'old analytics')
+
+    class FailingReader(CalendarReader):
+        @contextmanager
+        def query_rows_stream(self, sql, parameters):
+            with super().query_rows_stream(sql, parameters) as rows:
+                yield rows
+            if 'FROM sale_lines' in sql:
+                if failure == 'stream interrupted':
+                    raise RuntimeError(failure)
+                self.changed = failure
+
+    reader = FailingReader((1, 1, Decimal('10'), 1, 1, Decimal('75'), 1, 1, Decimal('10'), 1, Decimal('75')))
+    expected = failure if failure == 'stream interrupted' else 'Публикация изменилась во время экспорта аналитики'
+    with pytest.raises(RuntimeError, match=expected):
+        export_dashboard(reader, snapshot)
+    assert snapshot.read_text() == 'old snapshot'
+    assert analytics.read_bytes() == b'old analytics'
+    assert set(tmp_path.iterdir()) == {snapshot, analytics}
 
 
 @pytest.mark.parametrize("delta, expected", [(12.5, "выше на 12.5"), (-3.2, "ниже на 3.2"), (0, "равны")])

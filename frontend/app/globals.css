@@ -142,6 +142,7 @@
   -webkit-mask-position: center;
   -webkit-mask-size: contain;
 }
+.menu-icon-vector { background: none; mask: none; -webkit-mask: none; }
 .menu-icon-overview { --menu-icon: url("/menu/overview.png"); }
 .menu-icon-clients { --menu-icon: url("/menu/clients.png"); }
 .menu-icon-baskets { --menu-icon: url("/menu/baskets.png"); }
@@ -228,6 +229,7 @@
 }
 
 .report-main { min-width: 0; }
+.report-main .recharts-responsive-container { overflow-x: clip; }
 .report-header { display: flex; align-items: center; justify-content: flex-start; gap: .75rem; min-height: 4.5rem; padding: .5rem clamp(1rem, 3.1vw, 2.8rem); background: var(--report-bg); }
 .month-menu { --month-outline: color-mix(in srgb, var(--menu-accent) 82%, white); position: relative; display: flex; align-items: center; gap: .75rem; margin-left: auto; }
 .month-menu-label { color: #2c241f; font-size: .875rem; font-weight: 500; line-height: 1.5; }
@@ -467,9 +469,10 @@
 .action-details { display: grid; gap: .8rem; font-size: .88rem; }
 .action-details dt { margin-bottom: .2rem; color: var(--report-accent-text); font-size: .775rem; font-weight: 750; }
 .action-details dd { line-height: 1.55; }
-.report-footer { display: flex; align-items: center; gap: .4rem; color: var(--report-muted); font-size: .8rem; }
+.report-footer { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; color: var(--report-muted); font-size: .8rem; }
 .report-footer svg { flex: 0 0 auto; }
 .report-footer a { color: var(--report-accent-text); text-decoration: underline; }
+.report-provenance { display: flex; flex-wrap: wrap; gap: 0 .65rem; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 75rem) {
   .registry-grid { grid-template-columns: minmax(0, 1fr); }
@@ -478,7 +481,7 @@
   .report-shell { display: block; }
   .report-sidebar { position: static; min-height: 0; gap: 1rem; padding: .75rem 1rem; border-right: 0; border-bottom: 1px solid color-mix(in srgb, var(--report-ink) 8%, transparent); }
   .sidebar-resize { display: none; }
-  .report-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .report-nav { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .report-nav a { flex-direction: column; justify-content: center; gap: .25rem; min-height: 2.75rem; padding: .5rem .25rem; text-align: center; }
   .report-header { min-height: 3.75rem; }
 }
@@ -492,13 +495,16 @@
   .report-kpi:last-child { grid-column: 1 / -1; }
 }
 @media (max-width: 31rem) {
-  .report-nav { gap: .25rem; }
-  .report-nav a { flex-direction: column; gap: .25rem; min-height: 2.75rem; font-size: .75rem; line-height: 1.4; }
+  .report-sidebar { gap: .65rem; }
+  .report-sidebar .report-brand, .report-sidebar .data-pulse-logo { width: min(14rem, 10vw + 8rem); }
+  .report-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .25rem; }
+  .report-nav a { gap: .18rem; min-height: 2.75rem; padding: .3rem .18rem; font-size: .71rem; line-height: 1.25; }
   .menu-icon { width: .95rem; height: .95rem; flex-basis: .95rem; }
-  .report-nav a span { overflow-wrap: anywhere; text-align: center; }
-  .report-header { padding: .5rem .85rem; flex-wrap: wrap; }
-  .month-menu { max-width: 100%; }
-  .month-menu-button { min-width: 0; }
+  .report-nav a .menu-label { overflow-wrap: break-word; text-align: center; }
+  .report-header { padding: .5rem .85rem; }
+  .month-menu { display: grid; width: 100%; gap: .25rem; }
+  .month-menu-label { font-size: .76rem; }
+  .month-menu-button { min-width: 0; text-align: left; }
   .report-page { padding-inline: .85rem; }
   .client-table th, .client-table td { padding: .5rem .42rem; }
   .client-table { font-size: .76rem; }

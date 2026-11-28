@@ -2,6 +2,9 @@ import type { Metadata } from "next";
 import "@fontsource-variable/google-sans";
 import "@fontsource-variable/unbounded";
 import "./globals.css";
+import "./insights.css";
+import "./widgets.css";
+import "./overview.css";
 
 export const metadata: Metadata = {
   title: "DATA PULSE — RFM-аналитика",

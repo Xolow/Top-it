@@ -56,7 +56,7 @@ export async function readSnapshots() {
     const { path, file, compressed } = await locateSnapshot();
     const version = `${file.ino}:${file.size}:${file.mtimeNs}`;
     if (cached?.path === path && cached.version === version) {
-      return { slices: cached.slices };
+      return { slices: cached.slices, snapshotPath: path };
     }
     const json = compressed
       ? (await decompress(await readFile(path))).toString("utf8")
@@ -66,7 +66,7 @@ export async function readSnapshots() {
     if (!slices.length || !slices.every(isSlice)) throw new Error("Invalid RFM snapshot");
     slices.sort((a, b) => b.day.localeCompare(a.day));
     cached = { path, version, slices };
-    return { slices };
+    return { slices, snapshotPath: path };
   } catch (error) {
     const snapshotError = (error as NodeJS.ErrnoException).code === "ENOENT"
       ? "Публикация пока не создана. Для подготовки данных выполните make demo."

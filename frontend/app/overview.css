@@ -1,0 +1,42 @@
+/* Compact layout applies only to the overview page. */
+.overview-page .report-header { min-height: 3.8rem; }
+.overview-page .report-page { gap: .55rem; padding-top: 1rem; padding-bottom: 1rem; }
+.overview-page .report-title { padding: 0; }
+.overview-page .report-title h1 { font-size: clamp(1.5rem, 2.3vw, 2rem); }
+.overview-page .report-title p { margin-top: .25rem; font-size: .85rem; }
+.overview-page .report-content { gap: .6rem; }
+.overview-page .report-content > [aria-label="Фильтры обзора"] {
+  display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap;
+  column-gap: 1rem; row-gap: .55rem; padding: .65rem .8rem;
+}
+.overview-page .insights-filters { gap: .6rem; }
+.overview-page .insights-field { gap: .25rem; font-size: 12px; }
+.overview-page .report-content > [aria-label="Фильтры обзора"] select { min-width: 0; max-width: min(24rem, 45vw); padding: 7px 10px; }
+.overview-page .report-content > [aria-label="Фильтры обзора"] .insights-tabs a { padding: 7px 10px; }
+.overview-revenue { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem 1rem; }
+.overview-revenue div, .overview-stats div { min-width: 0; }
+.overview-revenue dt, .overview-stats dt, .overview-summary p, .overview-note { color: var(--report-muted); font-size: .78rem; line-height: 1.3; }
+.overview-revenue dd { margin-top: .15rem; font-size: 1.15rem; font-weight: 700; overflow-wrap: anywhere; }
+.overview-revenue .overview-change { margin-top: .35rem; font-size: .82rem; }
+.overview-change[data-direction="-1"] { color: #a6304d; }
+.overview-change[data-direction="1"] { color: #197452; }
+.overview-change span { color: var(--report-muted); font-size: .7rem; font-weight: 500; }
+.overview-stats { display: grid; gap: .4rem; }
+.overview-stats div { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+.overview-stats dd { font-weight: 700; font-size: .95rem; text-align: right; }
+.overview-summary { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .55rem; }
+.overview-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; margin: 0; padding: 0; list-style: none; }
+.overview-list li { display: flex; justify-content: space-between; gap: .5rem; font-size: .8rem; line-height: 1.25; }
+.overview-list li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overview-list li strong { flex-shrink: 0; }
+@media (max-width: 700px) {
+  .overview-page .report-page { padding-top: .8rem; }
+  .overview-page .report-source :is(.run-id,.source-divider), .overview-page .report-source .source-divider + span { display: none; }
+  .overview-page .report-content > [aria-label="Фильтры обзора"] { display: grid; }
+  .overview-page .report-content > [aria-label="Фильтры обзора"] .insights-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .overview-page .report-content > [aria-label="Фильтры обзора"] select { max-width: 100%; }
+  .overview-list { gap: .32rem; }
+  .overview-list li { flex-wrap: wrap; gap: .12rem .35rem; }
+  .overview-list li span { max-width: 100%; }
+  .overview-list li strong { overflow-wrap: anywhere; flex-shrink: 1; }
+}

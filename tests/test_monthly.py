@@ -63,20 +63,12 @@ def test_monthly_export_excel_and_pdf(tmp_path):
 
 
 def test_web_export_exposes_comparison(tmp_path):
-    from test_web_export import Reader
+    from test_web_export import CalendarReader
     from rfm.web_export import export_dashboard
-    quality = {'currency': 'RUB', 'windows': {'2020-01-01': {'baseline_start': '2019-11-01', 'current_start': '2019-12-01', 'cutoff': '2020-01-02'}}}
-    class MonthlyReader(Reader):
-        def query(self, sql, parameters=None):
-            if 'countIf(bc > 0)' in sql:
-                return SimpleNamespace(first_row=VALUES)
-            result = super().query(sql, parameters)
-            data = list(result.named_results())
-            if 'quality_json' in sql:
-                data[0]['quality_json'] = json.dumps(quality)
-            return SimpleNamespace(named_results=lambda: iter(data))
+
     path = tmp_path / 'web.json'
-    export_dashboard(MonthlyReader(), path)
+    export_dashboard(CalendarReader(VALUES), path)
     comparison = json.loads(path.read_text())['2020-01-01']['comparison']
     assert comparison['matched_households'] == 1
     assert comparison['current']['sales'] == 75.00
+    assert (tmp_path / 'analytics-run.sqlite.gz').is_file()
