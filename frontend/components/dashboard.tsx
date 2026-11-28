@@ -1,183 +1,500 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
-import { Activity, ArrowUpRight, CalendarDays, ChevronDown, CircleHelp, LayoutGrid, Search, ShoppingBasket, Target, UsersRound } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import {
+  Activity, ArrowRight, ArrowUpRight, CalendarDays, ChevronDown, CircleAlert, CircleHelp,
+  LayoutGrid, Radio, Search, ShoppingBasket, Target, TrendingDown, UsersRound, X,
+} from "lucide-react";
 import { BasketChart, TrendChart, VisitChart, date, money } from "./charts";
-import type { Person, Slice } from "../data/types";
+import type { Category, DashboardSlice, Detail, MonthComparison, Person, SegmentSummary } from "../data/types";
 
-const risk = "VIP в зоне риска";
+const RISK = "VIP в зоне риска";
+const ACTIVE = "Активные VIP";
+const SHORT = "VIP: мало истории";
 const tabs = [
-  { key: "overview", label: "Обзор", icon: LayoutGrid, title: "Уходящие лидеры" },
-  { key: "clients", label: "Клиенты", icon: UsersRound, title: "Домохозяйства" },
-  { key: "baskets", label: "Корзины", icon: ShoppingBasket, title: "Состав корзины" },
-  { key: "retention", label: "Удержание", icon: Target, title: "План удержания" },
+  { key: "overview", label: "Обзор", icon: LayoutGrid, title: "Уходящие лидеры", description: "Изменения в покупках VIP-домохозяйств" },
+  { key: "clients", label: "Клиенты", icon: UsersRound, title: "Домохозяйства", description: "Реестр VIP, сигналы риска и история покупок" },
+  { key: "baskets", label: "Корзины", icon: ShoppingBasket, title: "Состав корзины", description: "Последний чек в сравнении с предыдущими покупками" },
+  { key: "retention", label: "Удержание", icon: Target, title: "План удержания", description: "Сопоставимые группы и эксперименты для проверки гипотез" },
 ];
-const display = "font-['Unbounded_Variable',sans-serif] tracking-[-0.045em]";
-const panel = "min-w-0 rounded-[26px] bg-white p-5 sm:p-7";
-const control = "min-h-11 rounded-full bg-[#eeeff6] px-4 text-sm font-medium outline-offset-4 outline-indigo-600 hover:bg-indigo-50 focus-visible:outline-2";
-const showDate = (day: string) => day.split("-").reverse().join(".");
+const sortOptions = [
+  { key: "spend", label: "Траты по убыванию", compare: (a: Person, b: Person) => b.total - a.total },
+  { key: "pause", label: "Пауза по убыванию", compare: (a: Person, b: Person) => b.pause - a.pause },
+  { key: "frequency", label: "Снижение частоты", compare: (a: Person, b: Person) => (b.base - b.now) - (a.base - a.now) },
+  { key: "id", label: "ID по возрастанию", compare: (a: Person, b: Person) => a.id.localeCompare(b.id, "ru", { numeric: true }) },
+  { key: "avg", label: "Средний чек по убыванию", compare: (a: Person, b: Person) => (b.avg ?? 0) - (a.avg ?? 0) },
+];
+const fmtRate = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 8 });
 const fmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+const quantityFormatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+const quantity = (value: number | null | undefined) => value == null ? "—" : quantityFormatter.format(value);
+const showDate = (day: string) => day.split("-").reverse().join(".");
+const month = (day: string) => new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`)).replace(" г.", "");
+const previousDay = (day: string) => { const date = new Date(`${day}T00:00:00Z`); date.setUTCDate(date.getUTCDate() - 1); return date.toISOString().slice(0, 10); };
+const percent = (value: number | null | undefined) => value == null ? "—" : fmt.format(value) + "%";
+const days = (value: number | null | undefined) => value == null ? "—" : fmt.format(value) + " дн.";
+const isNegative = (p: Person) => p.now < p.base;
+const buyerText = (value: string) => value
+  .replaceAll("распределённое домохозяйство", "распределённого покупателя")
+  .replaceAll("подходящие домохозяйства", "подходящих покупателей")
+  .replaceAll("домохозяйств", "покупателей")
+  .replaceAll("домохозяйства", "покупателей");
 
-function Heading({ children }: { children: React.ReactNode }) {
-  return <h2 className={`${display} text-base font-semibold sm:text-lg`}>{children}</h2>;
-}
-
-function Legend({ items }: { items: [string, string][] }) {
-  return <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-[#555a70]">
-    {items.map(([name, cls]) => <span key={name} className="inline-flex items-center gap-2"><span className={`size-2.5 rounded-full ${cls}`} />{name}</span>)}
+function State({ title, children, alert = false }: { title: string; children?: ReactNode; alert?: boolean }) {
+  return <div className={`report-state${alert ? " report-state-alert" : ""}`} role={alert ? "alert" : undefined}>
+    {alert ? <CircleAlert size={18} aria-hidden /> : <Search size={18} aria-hidden />}
+    <div><strong>{title}</strong>{children && <div className="state-body">{children}</div>}</div>
   </div>;
 }
 
-export function Dashboard({ data, dates, initialSection, initialClient, published }: {
-  data: Slice; dates: string[]; initialSection?: string; initialClient?: string; published: boolean;
+function Segment({ segment }: { segment: string }) {
+  return <span className={`segment-label ${segment === RISK ? "segment-risk" : segment === ACTIVE ? "segment-active" : ""}`}>
+    <span aria-hidden />{segment === RISK ? "В зоне риска" : segment === ACTIVE ? "Активные VIP" : segment === SHORT ? "Мало истории" : segment}
+  </span>;
+}
+
+function Heading({ title, children }: { title: string; children?: ReactNode }) {
+  return <div className="panel-heading"><h2>{title}</h2>{children && <p>{children}</p>}</div>;
+}
+
+function Legend({ items }: { items: [string, string][] }) {
+  return <div className="report-legend">
+    {items.map(([name, color]) => <span key={name}><i style={{ background: color }} />{name}</span>)}
+  </div>;
+}
+
+function RecentVisits({ visits }: { visits: Detail["visits"] }) {
+  if (!visits.length) return <State title="Чеков в срезе нет" />;
+  return <ul className="visit-list">
+    {visits.map(v => <li key={v.receipt}>
+      <div><strong>{date(v.day)}</strong><span>Чек №{v.receipt}</span></div>
+      <div><strong>{money(v.value)}</strong>{v.gap_days != null && <span>Через {days(v.gap_days)} после прошлого</span>}</div>
+    </li>)}
+  </ul>;
+}
+
+function BasketSignals({ category }: { category: Category }) {
+  return <span className="basket-signals">
+    {!!category.missing_last_two && <span>Нет в двух последних</span>}
+    {!!category.stock_up && <span>Крупная закупка</span>}
+  </span>;
+}
+
+type FocusTarget = "heading" | "detail" | "";
+type Navigate = (path: string, target?: FocusTarget) => void;
+
+function ReportLink({ to, navigate, children, target = "", className, current }: {
+  to: string; navigate: Navigate; children: ReactNode; target?: FocusTarget; className?: string; current?: boolean;
 }) {
-  const tab = tabs.find(({ key }) => key === initialSection) ?? tabs[0];
-  const riskList = data.people.filter(({ segment }) => segment === risk).sort((a, b) => b.total - a.total);
-  const defaultClient = data.people.find(({ id }) => id === initialClient)
-    ?? riskList.find(({ id }) => id === "387") ?? riskList[0] ?? data.people[0];
-  const [selectedId, setSelectedId] = useState(defaultClient?.id);
-  const [query, setQuery] = useState("");
-  const [segment, setSegment] = useState(risk);
-  const [actionKey, setActionKey] = useState("pause_followup");
-  const reduced = useReducedMotion();
-  const selected = data.people.find(({ id }) => id === selectedId);
-  const detail = selected ? data.details[selected.id] : undefined;
-  const categories = [...(detail?.categories ?? [])].sort((a, b) => Math.max(b.last, b.prior ?? 0) - Math.max(a.last, a.prior ?? 0));
-  const action = data.actions.find(({ action_key }) => action_key === actionKey) ?? data.actions[0];
-  const visible = data.people.filter((p) => (!segment || p.segment === segment) && p.id.includes(query.trim().replace(/^#/, "")))
-    .sort((a, b) => b.total - a.total);
+  return <Link href={to} className={className} aria-current={current ? "page" : undefined} scroll={false} prefetch={target === "detail" ? false : undefined}
+    onNavigate={event => { event.preventDefault(); navigate(to, target); }}>{children}</Link>;
+}
 
-  function href(section: string, client = selectedId, day = data.day) {
-    return "/?" + new URLSearchParams({ section, date: day, ...(client ? { client } : {}) });
-  }
+function ClientTable({ rows, selectedId, navigate, clientHref, overview = false, isClient = false, isPerson = false }: {
+  rows: Person[]; selectedId?: string; navigate: Navigate; clientHref: (id: string) => string; overview?: boolean; isClient?: boolean; isPerson?: boolean;
+}) {
+  const label = overview ? (isPerson ? "Таблица RFM покупателей в зоне риска" : "Таблица RFM клиентов в зоне риска") : isPerson ? "Таблица RFM покупателей" : isClient ? "Таблица RFM клиентов" : "Таблица RFM домохозяйств";
+  return <ScrollableTable label={label}>
+    <table className="client-table rfm-table" aria-label={label}>
+      <thead><tr>
+        <th scope="col">ID и сегмент</th><th scope="col">R · Пауза</th><th scope="col">F · Чеки</th>
+        <th scope="col">M · Траты</th><th scope="col">Средний чек</th><th scope="col">Причины риска</th>
+      </tr></thead>
+      <tbody>{rows.map(p => <tr key={p.id} data-selected={p.id === selectedId || undefined}>
+        <th scope="row"><ReportLink navigate={navigate} to={clientHref(p.id)} className="client-id" target="detail"
+          current={!overview && p.id === selectedId}>#{p.id}</ReportLink><Segment segment={p.segment} /></th>
+        <td>{days(p.pause)}</td>
+        <td><span className="rfm-count">{fmt.format(p.frequency ?? p.base + p.now)}</span>
+          <span className={`rfm-window${isNegative(p) ? " trend-down" : ""}`}><span className="sr-only">Базовое окно </span>
+            {p.base} <span className="table-arrow" aria-hidden>→</span><span className="sr-only">, текущее окно </span> {p.now}
+          </span></td>
+        <td>{money(p.total)}</td><td>{money(p.avg)}</td><td className="rfm-reasons">{p.reason || "—"}</td>
+      </tr>)}</tbody>
+    </table>
+  </ScrollableTable>;
+}
 
-  function clientTable(rows: Person[], full = false) {
-    if (!rows.length) return <p className="py-8 text-[#666b7d]">Домохозяйства по этим фильтрам не найдены.</p>;
-    return <div tabIndex={0} aria-label="Таблица домохозяйств" className={`overflow-auto rounded-xl focus-visible:outline-2 focus-visible:outline-indigo-600 ${full ? "max-h-[430px]" : ""}`}>
-      <table className="w-full min-w-[440px] text-left text-sm tabular-nums">
-        <thead className="sticky top-0 bg-white text-[#666b7d]">
-          <tr>{["Клиент", "Было чеков", "Стало", "Пауза", "Средний чек"].map(label => <th key={label} scope="col" className="px-3 py-3 font-medium">{label}</th>)}</tr>
-        </thead>
-        <tbody>{rows.map((p) => <tr key={p.id} className={p.id === selectedId ? "bg-[#eeecff]" : "odd:bg-[#f7f8fc]"}>
-          <td className="px-3 py-2">
-            {full ? <button className="min-h-9 font-semibold text-indigo-700 hover:underline" onClick={() => setSelectedId(p.id)} aria-pressed={p.id === selectedId}>#{p.id}</button>
-              : <Link className="inline-flex min-h-9 items-center font-semibold text-indigo-700 hover:underline" href={href("clients", p.id)}>#{p.id}</Link>}
-          </td>
-          <td className="px-3">{p.base}</td><td className="px-3">{p.now}</td><td className="px-3">{p.pause} дн.</td><td className="whitespace-nowrap px-3">{money(p.avg)}</td>
+function ScrollableTable({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="client-table-wrap" role="region" tabIndex={0} aria-label={label}>
+    {children}
+  </div>;
+}
+
+function SegmentComparison({ segments, isClient, isPerson }: { segments: SegmentSummary[]; isClient: boolean; isPerson: boolean }) {
+  return <section className="report-panel segment-comparison">
+    <Heading title="Сравнение сегментов">Покупки, траты и средний чек за период RFM. Суммы в рублях.</Heading>
+    <ScrollableTable label="Сравнение сегментов RFM">
+      <table className="client-table segment-table" aria-label="Показатели сегментов RFM">
+        <thead><tr>
+          <th scope="col">Сегмент</th><th scope="col">{isPerson ? "Покупатели" : isClient ? "Клиенты" : "Домохозяйства"}</th><th scope="col">Чеки</th>
+          <th scope="col">Траты</th><th scope="col">Средний чек</th>
+        </tr></thead>
+        <tbody>{segments.map(s => <tr key={s.segment} data-risk={s.segment === RISK || undefined}>
+          <th scope="row"><Segment segment={s.segment} /></th>
+          <td>{fmt.format(s.households)}</td><td>{fmt.format(s.purchases)}</td>
+          <td>{money(s.monetary)}</td><td>{money(s.average_check)}</td>
         </tr>)}</tbody>
       </table>
-    </div>;
+    </ScrollableTable>
+  </section>;
+}
+
+
+function MonthComparisonPanel({ comparison: c, isClient, isPerson }: { comparison: MonthComparison; isClient: boolean; isPerson: boolean }) {
+  const unit = isPerson ? "Покупатели" : isClient ? "Клиенты" : "Домохозяйства";
+  const rows: [string, string, string][] = [
+    [unit, fmt.format(c.baseline.households), fmt.format(c.current.households)],
+    ["Чеки", fmt.format(c.baseline.purchases), fmt.format(c.current.purchases)],
+    ["Сумма продаж", money(c.baseline.sales), money(c.current.sales)],
+    ["Средний чек", money(c.baseline.average_check), money(c.current.average_check)],
+    [isPerson ? "Покупатели с покупками в обоих месяцах" : isClient ? "Клиенты с покупками в обоих месяцах" : "Домохозяйства с покупками в обоих месяцах", fmt.format(c.matched_households), fmt.format(c.matched_households)],
+    ["Чеки покупателей в обоих месяцах", fmt.format(c.matched_baseline.purchases), fmt.format(c.matched_current.purchases)],
+    ["Сумма продаж по общей группе", money(c.matched_baseline.sales), money(c.matched_current.sales)],
+  ];
+  return <section className="report-panel">
+    <Heading title="Сравнение месяцев">
+      Все покупки за каждый месяц и отдельно покупки тех, кто покупал в обоих месяцах.
+      {" "}{showDate(c.baseline_start)}–{showDate(previousDay(c.current_start))} и {showDate(c.current_start)}–{showDate(previousDay(c.cutoff))}.
+    </Heading>
+    <ScrollableTable label="Сравнение календарных месяцев">
+      <table className="client-table segment-table" aria-label="Сравнение календарных месяцев">
+        <thead><tr><th scope="col">Показатель</th><th scope="col">{month(c.baseline_start)}</th><th scope="col">{month(c.current_start)}</th></tr></thead>
+        <tbody>{rows.map(([label, baseline, current]) => <tr key={label}><th scope="row">{label}</th><td>{baseline}</td><td>{current}</td></tr>)}</tbody>
+      </table>
+    </ScrollableTable>
+  </section>;
+}
+
+export function Dashboard({ data, dates, comparisons, initialSection, selectedId, unavailableClient, detail, published, snapshotError }: {
+  data: DashboardSlice; dates: string[]; comparisons: Record<string, MonthComparison>; initialSection?: string; selectedId?: string; unavailableClient?: string;
+  detail?: Detail; published: boolean; snapshotError?: string;
+}) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [pending, startTransition] = useTransition();
+  const [query, setQuery] = useState("");
+  const [segment, setSegment] = useState("");
+  const [sort, setSort] = useState(sortOptions[0].key);
+  const [actionKey, setActionKey] = useState("pause_followup");
+  const focusAfter = useRef("");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const tab = tabs.find(({ key }) => key === initialSection) ?? tabs[0];
+  const isClient = data.analysis_unit === "client";
+  const isPerson = data.source === "Complete Journey 2.0" && !!data.comparison;
+  const unit = isPerson ? "Человек" : isClient ? "Клиент" : "Домохозяйство";
+  const selected = data.people.find(({ id }) => id === selectedId);
+  const carriedClient = unavailableClient ?? searchParams.get("client") ?? undefined;
+  const clientHref = (id: string) => href("clients", { client: id });
+  const riskList = data.people.filter(({ segment }) => segment === RISK).sort(sortOptions[0].compare);
+  const segmentCounts = new Map<string, number>();
+  for (const person of data.people) segmentCounts.set(person.segment, (segmentCounts.get(person.segment) ?? 0) + 1);
+  const riskSummary = data.segments?.find(s => s.segment === RISK);
+  const vipCount = data.segments?.length ? data.segments.reduce((count, row) => count + row.vip_households, 0) : data.people.length;
+  const riskCount = riskSummary?.vip_households ?? riskList.length;
+  const riskPct = riskSummary?.share_of_vip_pct ?? (vipCount ? 100 * riskCount / vipCount : null);
+  const activeCount = data.segments?.find(s => s.segment === ACTIVE)?.vip_households ?? segmentCounts.get(ACTIVE) ?? 0;
+  const categories = [...(detail?.categories ?? [])].sort((a, b) => Math.max(b.last, b.prior ?? 0) - Math.max(a.last, a.prior ?? 0));
+  const action = data.actions.find(({ action_key }) => action_key === actionKey) ?? data.actions[0];
+  const searchedId = query.trim().replace(/^#\s*/, "");
+  const visible = data.people.filter(p => p.id.includes(searchedId) && (!segment || p.segment === segment))
+    .sort(sortOptions.find(({ key }) => key === sort)?.compare ?? sortOptions[0].compare);
+  const hasTrend = data.trend.some(point => point.active != null || point.risk != null);
+  const route = searchParams.toString();
+
+  useEffect(() => {
+    if (pending || !focusAfter.current) return;
+    const target = focusAfter.current === "detail" ? detailHeading.current ?? heading.current : heading.current;
+    focusAfter.current = "";
+    target?.focus();
+  }, [pending, route]);
+
+  function href(section: string, { client = carriedClient, day = data.day }: { client?: string; day?: string } = {}) {
+    const params = new URLSearchParams(route);
+    params.set("section", section);
+    params.set("date", day);
+    if (client) params.set("client", client);
+    else params.delete("client");
+    return "/?" + params;
   }
 
-  return <>
-    <header className="sticky top-0 z-20 bg-[#f6f7fa]/90 backdrop-blur-xl">
-      <div className="mx-auto grid max-w-[1440px] grid-cols-[1fr_auto] items-center gap-3 px-4 py-3 sm:px-7 lg:grid-cols-[1fr_auto_1fr]">
-        <Link href={href("overview")} className={`${display} inline-flex w-fit items-center gap-2 text-xl font-bold text-[#211e3b]`}>
-          <span className="grid size-9 place-items-center rounded-xl bg-[#463ad4] text-white"><Activity size={19} /></span> срез
-        </Link>
-        <nav aria-label="Разделы аналитики" className="order-3 col-span-2 grid grid-cols-4 gap-1 rounded-full bg-[#ebeaf4]/85 p-1 backdrop-blur-xl lg:order-none lg:col-span-1">
-          {tabs.map(({ key, icon: Icon, label }) => <Link key={key} href={href(key)} aria-current={tab.key === key ? "page" : undefined}
-            className={`flex min-h-10 items-center justify-center gap-2 rounded-full px-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-indigo-600 sm:px-4 sm:text-sm ${tab.key === key ? "bg-white text-indigo-700" : "text-[#505369] hover:bg-white/65"}`}>
-            <Icon size={16} aria-hidden className="hidden sm:block" />{label}
-          </Link>)}
-        </nav>
-        <div className="relative flex items-center justify-self-end"><CalendarDays size={16} aria-hidden className="pointer-events-none absolute left-3 text-indigo-700" />
-          <select aria-label="Дата среза" value={data.day} className={`${control} appearance-none pl-9 pr-8`}
-            onChange={(event) => { window.location.assign(href(tab.key, selectedId, event.target.value)); }}>
-            {dates.map(day => <option key={day} value={day}>{showDate(day)}</option>)}
-          </select><ChevronDown size={14} aria-hidden className="pointer-events-none absolute right-3" />
-        </div>
-      </div>
-    </header>
-    <motion.main key={tab.key} initial={reduced ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reduced ? 0 : 0.18 }}
-      className="mx-auto max-w-[1440px] space-y-5 px-4 pt-6 pb-10 sm:px-7 sm:pt-9">
-      <div className="flex flex-wrap items-end justify-between gap-3 pb-1">
-        <div><p className="mb-2 text-sm font-semibold text-indigo-700">RFM-аналитика</p>
-          <h1 className={`${display} text-[clamp(1.58rem,4vw,3rem)] font-bold leading-tight`}>{tab.title}</h1>
-        </div>
-        <p className="text-sm text-[#595d72]">{data.source} · {published ? "Публикация ClickHouse" : "Локальный срез"}</p>
-      </div>
+  function navigate(path: string, target: FocusTarget = "") {
+    if (path === "/?" + route) {
+      if (target === "detail") detailHeading.current?.focus();
+      if (target === "heading") heading.current?.focus();
+      return;
+    }
+    focusAfter.current = target;
+    startTransition(() => router.push(path, { scroll: false }));
+  }
 
-      {tab.key === "overview" && <>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {[[fmt.format(data.people.length), "VIP-домохозяйств"], [fmt.format(riskList.length), "В зоне риска"], [data.people.length ? fmt.format(100 * riskList.length / data.people.length) + "%" : "—", "Доля VIP в зоне риска"]].map(([value, label], index) =>
-            <div key={label} className={`rounded-[24px] px-6 py-5 ${index === 1 ? "bg-[#e9e5ff] text-[#3524a5]" : "bg-white"}`}>
-              <p className="text-sm font-medium">{label}</p><p className={`mt-2 ${display} text-[clamp(1.7rem,4vw,2.65rem)] font-semibold leading-none tabular-nums`}>{value}</p>
-            </div>)}
-        </div>
-        <div className="grid gap-5 xl:grid-cols-[1.55fr_1fr]">
-          <section className={panel}><Heading>Частота покупок</Heading><p className="mt-1 mb-4 text-sm text-[#666b7d]">Чеков на домохозяйство за неделю</p>
-            <TrendChart trend={data.trend} /><Legend items={[["Активные VIP", "bg-[#747b90]"], ["В зоне риска", "bg-[#463ad4]"]]} /></section>
-          <section className={panel}><Heading>Изменение корзины</Heading><p className="mt-1 mb-3 text-sm text-[#666b7d]">{selected ? `Домохозяйство #${selected.id} · расходы по категориям, USD` : "Расходы по категориям, USD"}</p>
-            {categories.length ? <BasketChart categories={categories.slice(0, 5)} /> : <p className="my-8 text-[#666b7d]">Категории отсутствуют в срезе.</p>}
-            <Legend items={[["Предыдущие, в среднем", "bg-[#a6aab9]"], ["Последний чек", "bg-[#463ad4]"]]} /></section>
-        </div>
-        <section className={panel}><div className="mb-3 flex flex-wrap items-center justify-between gap-3"><Heading>Клиенты в зоне риска</Heading>
-          <Link href={href("clients")} className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline">Открыть список <ArrowUpRight size={15} /></Link></div>
-          {clientTable(riskList.slice(0, 6))}</section>
-      </>}
+  const clientOptions = data.people.slice().sort(sortOptions[3].compare);
+  const clientSelect = <label className="report-field report-client-select"><span>{unit}</span>
+    <span className="report-select">
+      <select aria-label={unit} value={unavailableClient ?? selected?.id ?? ""} disabled={!clientOptions.length}
+        onChange={e => navigate(href(tab.key, { client: e.target.value }))}>
+        {unavailableClient && <option value={unavailableClient} disabled>#{unavailableClient} · отсутствует</option>}
+        {!selected && !unavailableClient && <option value="">Выберите ID</option>}
+        {clientOptions.map(p => <option key={p.id} value={p.id}>#{p.id}</option>)}
+      </select><ChevronDown size={15} aria-hidden />
+    </span>
+  </label>;
+  const missingClient = unavailableClient && <State title={`${unit} #${unavailableClient} отсутствует среди VIP этого среза`} alert>
+    {data.people.length ? "Выберите доступный ID или другую дату." : isPerson ? "На эту дату в реестре нет VIP-покупателей." : isClient ? "На эту дату в реестре нет VIP-клиентов." : "На эту дату в реестре нет VIP-домохозяйств."}
+  </State>;
 
-      {tab.key === "clients" && <div className="grid gap-5 xl:grid-cols-[1.3fr_1fr]">
-        <section className={panel}><Heading>Клиенты</Heading>
-          <div className="my-5 flex flex-wrap gap-2">
-            <label className="flex min-h-11 min-w-48 flex-1 items-center gap-2 rounded-full bg-[#eeeff6] px-4 focus-within:outline-2 focus-within:outline-indigo-600">
-              <Search size={16} aria-hidden /><span className="sr-only">Найти клиента по ID</span>
-              <input value={query} onChange={e => setQuery(e.target.value)} className="w-full outline-none" placeholder="Найти клиента по ID" />
-            </label>
-            <select aria-label="Сегмент" className={control} value={segment} onChange={e => setSegment(e.target.value)}>
-              {["", risk, "Активные VIP", "VIP: мало истории"].map(s => <option key={s} value={s}>{s || "Все VIP"}</option>)}
-            </select>
+  return <div className="report-shell">
+    <a href="#report-main" className="report-skip">К содержанию</a>
+    <aside className="report-sidebar">
+      <ReportLink navigate={navigate} to={href("overview")} className="report-brand" target="heading">
+        <span className="report-brand-icon"><Activity size={21} aria-hidden /></span>
+        <span>срез<small>RFM-аналитика</small></span>
+      </ReportLink>
+      <nav className="report-nav" aria-label="Разделы аналитики">
+        {tabs.map(({ key, icon: Icon, label }) => <ReportLink navigate={navigate} key={key} to={href(key)} target="heading" current={tab.key === key}>
+          <Icon size={18} aria-hidden /><span>{isPerson && key === "clients" ? "Покупатели" : label}</span>
+        </ReportLink>)}
+      </nav>
+    </aside>
+
+    <main className="report-main" id="report-main" tabIndex={-1}>
+      <header className="report-header">
+        <div className="report-source"><Radio size={15} aria-hidden /><span>Источник данных · {data.source}</span>
+          <span className="source-divider" aria-hidden />
+          <span>{published ? "Публикация ClickHouse" : "Локальный срез"}</span>
+          {data.run_id && <span className="run-id" title={data.run_id}>Запуск {data.run_id}</span>}
+        </div>
+        <label className="report-date"><span>{data.comparison ? "Сравнение месяцев" : "Дата среза"}</span><span className="report-select">
+          <CalendarDays size={16} aria-hidden />
+          <select aria-label={data.comparison ? "Сравнение месяцев" : "Дата среза"} value={data.day} onChange={(e) => navigate(href(tab.key, { day: e.target.value }))}>
+            {dates.map(day => <option key={day} value={day}>{comparisons[day] ? `${month(comparisons[day].baseline_start)} — ${month(comparisons[day].current_start)}` : showDate(day)}</option>)}
+          </select><ChevronDown size={15} aria-hidden />
+        </span></label>
+      </header>
+      <div className="report-page">
+        <div className="report-title">
+          <h1 ref={heading} tabIndex={-1}>{isPerson && tab.key === "clients" ? "Покупатели" : isClient && tab.key === "clients" ? "Клиенты" : tab.title}</h1>
+          <p>{isPerson && tab.key === "overview" ? "Изменения в покупках VIP-покупателей" : isClient && tab.key === "overview" ? "Изменения в покупках VIP-клиентов" : tab.description}</p>
+        </div>
+        {snapshotError && <State title="Публикация недоступна" alert>
+          {snapshotError} <button type="button" className="report-link" disabled={pending}
+            onClick={() => startTransition(() => router.refresh())}>Повторить</button>
+        </State>}
+        <div className={`report-progress${pending ? " visible" : ""}`} role="status">{pending ? "Обновляем срез…" : ""}</div>
+        <div className="report-content" aria-busy={pending}>
+          {tab.key === "overview" && <>
+            {data.comparison && <MonthComparisonPanel comparison={data.comparison} isClient={isClient} isPerson={isPerson} />}
+            <div className="report-kpis">
+              {[
+                { value: fmt.format(vipCount), label: isPerson ? "VIP-покупатели" : isClient ? "VIP-клиенты" : "VIP-домохозяйства", note: "Все VIP-сегменты", icon: UsersRound },
+                { value: fmt.format(riskCount), label: "В зоне риска", note: riskSummary ? `Траты в базовом окне · ${money(riskSummary.baseline_spend)}` : "Снизилась частота или выросла пауза", icon: TrendingDown },
+                { value: percent(riskPct), label: "Доля VIP в зоне риска", note: `Активных VIP · ${fmt.format(activeCount)}`, icon: Target },
+              ].map(({ value, label, note, icon: Icon }, index) => <div className={`report-kpi ${index === 1 ? "highlight-kpi" : ""}`} key={label}>
+                <div><span>{label}</span><Icon size={18} aria-hidden /></div>
+                <strong>{value}</strong><small>{note}</small>
+              </div>)}
+            </div>
+            <div className="report-grid overview-grid">
+              <section className="report-panel">
+                <Heading title="Частота покупок">Чеков на {isPerson ? "покупателя" : isClient ? "клиента" : "домохозяйство"} за неделю</Heading>
+                {hasTrend ? <><TrendChart trend={data.trend} /><Legend items={[["Активные VIP", "#747b90"], ["В зоне риска", "#5141d8"]]} /></>
+                  : <State title="Динамики за этот период нет" />}
+              </section>
+              <section className="report-panel">
+                <Heading title="Изменение корзины">{selected ? `${unit} #${selected.id} · расходы по категориям, ₽` : "Расходы по категориям, ₽"}</Heading>
+                {missingClient || (categories.length ? <><BasketChart categories={categories.slice(0, 5)} />
+                  <Legend items={[["Ранее, в среднем", "#969ab2"], ["Последний чек", "#5141d8"]]} /></>
+                  : <State title="Категорий в срезе нет" />)}
+                {selected && <ReportLink navigate={navigate} to={href("baskets", { client: selected.id })} className="report-link panel-link" target="heading">Состав корзины <ArrowRight size={15} aria-hidden /></ReportLink>}
+                {unavailableClient && <ReportLink navigate={navigate} to={href("clients")} className="report-link panel-link" target="heading">Открыть реестр <ArrowRight size={15} aria-hidden /></ReportLink>}
+              </section>
+            </div>
+            <section className="report-panel">
+              <div className="report-panel-row"><Heading title={isPerson ? "Покупатели в зоне риска" : "Клиенты в зоне риска"}>{isPerson ? "Покупатели" : isClient ? "Клиенты" : "Домохозяйства"} с наибольшими тратами за период RFM. Стрелка показывает переход от базового к текущему окну.</Heading>
+                <ReportLink navigate={navigate} to={href("clients")} className="report-link" target="heading">Открыть реестр <ArrowUpRight size={15} aria-hidden /></ReportLink>
+              </div>
+              {riskList.length ? <ClientTable navigate={navigate} clientHref={clientHref} selectedId={selectedId} rows={riskList.slice(0, 6)} isPerson={isPerson} overview /> : <State title="VIP в зоне риска в этом срезе отсутствуют" />}
+            </section>
+            {!!data.segments?.length && <SegmentComparison segments={data.segments} isClient={isClient} isPerson={isPerson} />}
+          </>}
+
+          {tab.key === "clients" && <div className="report-grid registry-grid">
+            <section className="report-panel">
+              <Heading title="Реестр VIP">Чеки в базовом и текущем окнах показаны через стрелку.</Heading>
+              <div className="registry-filters">
+                <label className="registry-search"><span className="sr-only">Найти по ID</span><Search size={17} aria-hidden />
+                  <input type="search" name="household-search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Найти по ID" />
+                </label>
+                <label className="report-select"><span className="sr-only">Сортировка реестра</span>
+                  <select aria-label="Сортировка реестра" value={sort} onChange={e => setSort(e.target.value)}>
+                    {sortOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
+                  </select><ChevronDown size={15} aria-hidden />
+                </label>
+              </div>
+              <div className="registry-segments" role="group" aria-label="Сегмент">
+                {[{ key: "", label: "Все VIP" }, { key: RISK, label: "В зоне риска" }, { key: ACTIVE, label: "Активные" },
+                  { key: SHORT, label: "Мало истории" }, ...[...segmentCounts.keys()].filter(key => ![RISK, ACTIVE, SHORT].includes(key)).map(key => ({ key, label: key }))].map(({ key, label }) =>
+                  <button key={key} type="button" aria-pressed={segment === key} onClick={() => setSegment(key)}>
+                    {label}<span>{fmt.format(key ? segmentCounts.get(key) ?? 0 : data.people.length)}</span>
+                  </button>)}
+              </div>
+              <div className="registry-results">
+                <span role="status">Найдено {fmt.format(visible.length)} из {fmt.format(data.people.length)}</span>
+                {(query || segment) && <button type="button" className="report-link" onClick={() => {
+                  setQuery(""); setSegment("");
+                }}><X size={14} aria-hidden /> Сбросить фильтры</button>}
+              </div>
+              {visible.length ? <ClientTable navigate={navigate} clientHref={clientHref} selectedId={selectedId} rows={visible} isClient={isClient} isPerson={isPerson} /> : data.people.length
+                ? <State title={isPerson ? "Покупатели по этим условиям не найдены" : isClient ? "Клиенты по этим условиям не найдены" : "Домохозяйства по этим условиям не найдены"}>Измените ID или сегмент.</State>
+                : <State title={isPerson ? "На эту дату в реестре нет VIP-покупателей" : isClient ? "На эту дату в реестре нет VIP-клиентов" : "На эту дату в реестре нет VIP-домохозяйств"} />}
+            </section>
+            <section className="report-panel">
+              <div className="report-panel-row">
+                <h2 ref={detailHeading} tabIndex={-1}>{selected ? `${unit} #${selected.id}` : unit}</h2>
+                {unavailableClient ? clientSelect : selected && <Segment segment={selected.segment} />}
+              </div>
+              {missingClient || (selected ? <>
+                {selected.reason && <p className="client-reason"><CircleAlert size={15} aria-hidden />{selected.reason}</p>}
+                <dl className="rfm-metrics">
+                  <div><dt>R · Пауза</dt><dd>{days(selected.pause)}</dd><dd className="rfm-context">Обычный интервал {days(selected.interval)}</dd></div>
+                  <div><dt>F · Частота</dt><dd>{fmt.format(selected.frequency ?? selected.base + selected.now)}</dd><dd className="rfm-context">Чеки · {selected.base} → {selected.now}</dd></div>
+                  <div><dt>M · Траты</dt><dd>{money(selected.total)}</dd><dd className="rfm-context">Средний чек {money(selected.avg)}</dd></div>
+                </dl>
+                <p className="report-hint">Чеки в базовом и текущем окнах{selected.baseline_spend != null && <> · Траты в базовом окне {money(selected.baseline_spend)}</>}</p>
+                <div className="report-ruled"><h3>Последние покупки</h3>
+                  {detail?.visits.length ? <><VisitChart visits={detail.visits} /><RecentVisits visits={detail.visits} /></> : <State title="История покупок отсутствует" />}
+                </div>
+                <ReportLink navigate={navigate} to={href("baskets", { client: selected.id })} className="report-link panel-link" target="heading">Состав корзины <ArrowRight size={15} aria-hidden /></ReportLink>
+              </> : <State title={isPerson ? "Выберите человека в реестре" : isClient ? "Выберите клиента в реестре" : "Выберите домохозяйство в реестре"} />)}
+            </section>
+          </div>}
+
+          {tab.key === "baskets" && <div className="report-grid basket-grid">
+            <section className="report-panel">
+              <div className="report-panel-row">
+                <Heading title="Расходы по категориям">Последняя покупка и среднее по предыдущим чекам, ₽</Heading>
+                {clientSelect}
+              </div>
+              {missingClient || (categories.length ? <>
+                <BasketChart categories={categories.slice(0, 7)} />
+                <Legend items={[["Ранее, в среднем", "#969ab2"], ["Последний чек", "#5141d8"]]} />
+                <div className="category-comparison-label">
+                  <h3>Сравнение по категориям</h3>
+                  <p className="report-hint">Стрелка показывает переход от среднего по предыдущим чекам к последнему чеку. Количество в исходных единицах товаров.</p>
+                </div>
+                <ul className="category-list">{categories.map((category, index) => <li key={index}>
+                  <div><strong>{category.category}</strong><BasketSignals category={category} /></div>
+                  <dl className="category-metrics">
+                    <div><dt>Траты</dt><dd>{money(category.prior)} → {money(category.last)}</dd></div>
+                    {category.last_quantity != null && <div><dt>Количество</dt>
+                      <dd>{quantity(category.prior_average_quantity)} → {quantity(category.last_quantity)}</dd></div>}
+                  </dl>
+                </li>)}</ul>
+              </> : <State title="Нет данных по категориям" />)}
+            </section>
+            <div className="report-stack">
+              <section className="report-panel"><Heading title="Последние чеки">Суммы и интервалы между покупками</Heading>
+                <RecentVisits visits={detail?.visits ?? []} />
+              </section>
+              {detail && <LastBasket detail={detail} />}
+            </div>
+          </div>}
+
+          {tab.key === "retention" && <>
+            <Hypotheses data={data} />
+            <div className="report-grid actions-grid">
+              <section className="report-panel"><Heading title="Действия для проверки" />
+                {data.actions.length ? <div className="report-actions">
+                  {data.actions.map(a => <button key={a.action_key} type="button" aria-pressed={a.action_key === action?.action_key}
+                    onClick={() => setActionKey(a.action_key)}>{a.intervention}<ArrowRight size={16} aria-hidden /></button>)}
+                </div> : <State title="В этом срезе нет действий" />}
+              </section>
+              {action && <section className="report-panel"><Heading title="Дизайн эксперимента" />
+                <dl className="action-details">{[
+                  ["Аудитория", action.target_group],
+                  ["Наблюдение", data.evidence[action.evidence_key] ?? "Результат сравнения доступен в публикации ClickHouse."],
+                  ["Метрика успеха", action.success_metric],
+                  ["Как измерять", action.measurement],
+                ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{isPerson ? buyerText(value) : value}</dd></div>)}</dl>
+              </section>}
+            </div>
+          </>}
+
+        </div>
+        <footer className="report-footer"><CircleHelp size={16} aria-hidden />
+          <div>
+            {isPerson && <p>Покупатели считаются по анонимным ID. Один ID может объединять покупки семьи.</p>}
+            <p>Единица анализа — {isPerson ? "анонимный ID покупателя" : isClient ? "клиент" : "домохозяйство"}. {data.currency_basis ?? (data.source_currency === "RUB" ? "Суммы в исходных рублях." : "Суммы пересчитаны в рубли.")}</p>
+            {isClient && data.receipt_amount_source === "purchase_sum" && <p>Итоги взяты из чеков X5, суммы по категориям — из товарных позиций. В источнике категории даны кодами.</p>}
+            {(data.source_kind === "educational" || data.source === "Учебная розница") && <p>Учебный набор розничных покупок. Категории определены по названиям товаров.</p>}
+            {data.exchange_rate && <p>
+              Курс на {showDate(data.exchange_rate.as_of)} · 1 доллар США = {fmtRate.format(Number(data.exchange_rate.rate))} ₽.
+              {" "}<a href={data.exchange_rate.source}>Банк России</a>
+            </p>}
           </div>
-          {clientTable(visible, true)}
-        </section>
-        <section className={panel}>
-          {selected ? <><Heading>Домохозяйство #{selected.id}</Heading>
-            <p className="mt-2 text-sm font-medium text-indigo-700">{selected.reason || selected.segment}</p>
-            <dl className="my-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {[["Пауза", `${selected.pause} дн.`], ["Обычный интервал", selected.interval == null ? "—" : `${fmt.format(selected.interval)} дн.`], ["Чеки за два окна", selected.base + selected.now], ["Траты за два окна", money(selected.total)], ["Средний чек", money(selected.avg)]].map(([label, value]) =>
-                <div key={label} className="rounded-2xl bg-[#f3f3fa] p-3"><dt className="text-xs text-[#595d72]">{label}</dt><dd className="mt-2 text-lg font-semibold tabular-nums">{value}</dd></div>)}
+        </footer>
+      </div>
+    </main>
+  </div>;
+}
+
+const hypothesisTitles = [
+  { key: "category_dropout", title: "Привычная категория исчезает из корзины" },
+  { key: "lower_last_basket", title: "Последний чек меньше обычного" },
+  { key: "stock_up_pause", title: "После крупной закупки наступает длинная пауза" },
+];
+
+function Hypotheses({ data }: { data: DashboardSlice }) {
+  return <section className="report-panel hypothesis-panel">
+    <Heading title="Гипотезы об изменении покупок">Доли {data.source === "Complete Journey 2.0" && data.comparison ? "покупателей" : data.analysis_unit === "client" ? "клиентов" : "домохозяйств"} с сигналом среди сопоставимых групп. Связь проверяется в эксперименте.</Heading>
+    <div className="hypothesis-grid">
+      {hypothesisTitles.map(h => {
+        const result = data.hypotheses?.find(item => item.hypothesis_key === h.key);
+        return <article key={h.key}><h3>{result?.hypothesis ?? h.title}</h3>
+          {result ? <>
+            <dl className="cohort-results">
+              {[
+                { name: "В зоне риска", positive: result.risk_positive, total: result.risk_total, pct: result.risk_pct, eligible: result.risk_eligible, coverage: result.risk_coverage_pct },
+                { name: "Активные VIP", positive: result.active_positive, total: result.active_total, pct: result.active_pct, eligible: result.active_eligible, coverage: result.active_coverage_pct },
+              ].map(row => <div key={row.name}>
+                <dt>{row.name}</dt><dd>{row.positive} из {row.total} · {percent(row.pct)}</dd>
+                <dd className="cohort-bar" aria-hidden><i style={{ width: `${row.pct ?? 0}%` }} /></dd>
+                <dd className="cohort-coverage">В сравнении {row.total} из {row.eligible} подходящих · {percent(row.coverage)}</dd>
+              </div>)}
             </dl>
-            <h3 className="mb-3 font-semibold">Последние покупки · USD</h3>
-            {detail?.visits.length ? <VisitChart visits={detail.visits} /> : <p className="my-6 text-[#666b7d]">История покупок отсутствует.</p>}
-            <Link href={href("baskets")} className="mt-3 inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline">Посмотреть корзину <ArrowUpRight size={15} /></Link>
-          </> : <p>В срезе нет VIP-домохозяйств.</p>}
-        </section>
-      </div>}
+            <p className="cohort-note">Разница {result.delta_pp == null ? "—" : `${fmt.format(result.delta_pp)} п. п.`}</p>
+            {!!result.small_sample && <p className="cohort-note"><CircleAlert size={14} aria-hidden /> Малая сопоставимая выборка</p>}
+            {(result.method || result.interpretation) && <dl className="hypothesis-explanation">
+              {result.method && <div><dt>Метод сравнения</dt><dd>{result.method}</dd></div>}
+              {result.interpretation && <div><dt>Интерпретация</dt><dd>{result.interpretation}</dd></div>}
+            </dl>}
+          </> : <p className="report-hint">{data.evidence[h.key] ?? "Данные по сопоставимым группам доступны в публикации ClickHouse."}</p>}
+        </article>;
+      })}
+    </div>
+  </section>;
+}
 
-      {tab.key === "baskets" && <div className="grid gap-5 xl:grid-cols-[1.4fr_1fr]">
-        <section className={panel}>
-          <div className="flex flex-wrap items-center justify-between gap-3"><Heading>Расходы по категориям</Heading>
-            <select aria-label="Домохозяйство" value={selectedId ?? ""} onChange={e => setSelectedId(e.target.value)} className={control}>
-              {data.people.map(p => <option key={p.id} value={p.id}>#{p.id}</option>)}
-            </select></div>
-          <p className="mt-2 mb-4 text-sm text-[#666b7d]">Последняя покупка и среднее по предыдущим пяти, USD</p>
-          {categories.length ? <><BasketChart categories={categories.slice(0, 7)} />
-            <Legend items={[["Предыдущие, в среднем", "bg-[#a6aab9]"], ["Последний чек", "bg-[#463ad4]"]]} />
-            <ul className="mt-6 space-y-2">{categories.map(c => <li key={c.category} className="flex flex-wrap justify-between gap-2 rounded-xl bg-[#f6f7fa] px-3 py-2 text-sm"><span>{c.category}</span><span className="tabular-nums">{money(c.prior)} → {money(c.last)}</span></li>)}</ul></>
-            : <p className="my-8 text-[#666b7d]">Нет данных по категориям.</p>}
-        </section>
-        <section className={panel}><Heading>Последние чеки</Heading>
-          <ul className="mt-5 space-y-2">{detail?.visits.map(v => <li key={v.receipt} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#f6f7fa] px-4 py-3">
-            <div><p className="font-medium">{date(v.day)}</p><p className="text-xs text-[#666b7d]">Чек №{v.receipt}</p></div><span className="font-semibold tabular-nums">{money(v.value)}</span>
-          </li>)}</ul>
-          {!detail?.visits.length && <p className="mt-5 text-[#666b7d]">Чеков для выбранного домохозяйства нет.</p>}
-        </section>
-      </div>}
-
-      {tab.key === "retention" && <div className="grid gap-5 xl:grid-cols-[1fr_1.3fr]">
-        <section className={panel}><Heading>Действия для проверки</Heading>
-          <div className="mt-5 grid gap-3">{data.actions.map(a => <button key={a.action_key} type="button" aria-pressed={a.action_key === action?.action_key}
-            onClick={() => setActionKey(a.action_key)} className={`rounded-2xl px-4 py-4 text-left text-sm font-semibold outline-offset-2 focus-visible:outline-2 focus-visible:outline-indigo-600 ${action?.action_key === a.action_key ? "bg-[#e9e5ff] text-indigo-800" : "bg-[#f6f7fa] hover:bg-indigo-50"}`}>{a.intervention}</button>)}</div>
-          {!data.actions.length && <p className="mt-5 text-[#666b7d]">Действия отсутствуют в публикации.</p>}
-        </section>
-        {action && <section className={panel}><Heading>Дизайн эксперимента</Heading>
-          <dl className="mt-5 space-y-4">{[["Аудитория", action.target_group], ["Наблюдение", data.evidence[action.evidence_key] ?? "Для этого действия наблюдение доступно в полной публикации ClickHouse."], ["Метрика успеха", action.success_metric], ["Как измерять", action.measurement]].map(([label, value]) =>
-            <div key={label} className="rounded-2xl bg-[#f6f7fa] p-4"><dt className="mb-1 text-sm font-semibold text-indigo-700">{label}</dt><dd className="leading-relaxed">{value}</dd></div>)}</dl>
-        </section>}
-      </div>}
-      <footer className="flex items-center gap-2 px-1 pt-1 text-sm text-[#666b7d]"><CircleHelp size={16} aria-hidden /> Единица анализа — домохозяйство. Валюта — USD.</footer>
-    </motion.main>
-  </>;
+function LastBasket({ detail }: { detail: Detail }) {
+  const totals = detail.totals;
+  const lines = detail.lines ?? [];
+  if (!totals && !lines.length) return null;
+  return <section className="report-panel">
+    <Heading title="Состав последнего чека">{totals && `Чек №${totals.basket_id} · ${date(totals.purchase_day)}`}</Heading>
+    {totals && <dl className="rfm-metrics basket-totals">
+      <div><dt>Последний чек</dt><dd>{money(totals.last_sales)}</dd><dd className="rfm-context">Количество · {fmt.format(totals.last_quantity)}</dd></div>
+      <div><dt>Среднее ранних чеков</dt><dd>{money(totals.prior_average_sales)}</dd>
+        <dd className="rfm-context">{totals.prior_baskets ? `Чеков в сравнении · ${totals.prior_baskets}` : "Нет ранних чеков"}</dd></div>
+      <div><dt>Разница</dt><dd>{money(totals.last_sales_delta)}</dd><dd className="rfm-context">Относительно среднего</dd></div>
+    </dl>}
+    {!!lines.length && <details className="basket-lines">
+      <summary>Товарные строки · {fmt.format(lines.length)}</summary>
+      <ul className="visit-list">{lines.map(line => <li key={line.source_row}>
+        <div><strong>{line.product_name?.trim() || line.category}</strong><span>{line.product_name?.trim() ? `${line.category} · ` : line.product_id ? `Товар №${line.product_id} · ` : ""}Количество {quantity(line.quantity)}</span></div>
+        <div><strong>{money(line.sales_value)}</strong></div>
+      </li>)}</ul>
+    </details>}
+  </section>;
 }

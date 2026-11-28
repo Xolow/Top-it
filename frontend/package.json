@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "npm run build && node --test tests/acceptance.test.mjs",
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start"
@@ -29,6 +29,7 @@
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "playwright": "1.57.0",
     "typescript": "^7.0.2"
   }
 }
