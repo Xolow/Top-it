@@ -25,7 +25,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
       <p className="my-4">{snapshotError}</p>
       <form>
         {[...params.entries()].map(([name, value]) => <input key={name} name={name} type="hidden" value={value} />)}
-        <button className="rounded bg-[#181923] px-4 py-2 text-white" type="submit">Повторить</button>
+        <button className="pixel-edge bg-[var(--report-accent-text)] px-4 py-2 text-white" type="submit">Повторить</button>
       </form>
     </main>
   );

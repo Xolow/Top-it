@@ -254,7 +254,7 @@ test("Отсутствующая и повреждённая публикаци�
       await seen(page.getByText(/Не удалось прочитать публикацию/));
       await replaceSnapshot();
       await page.getByRole("button", { name: "Повторить" }).click();
-      await seen(exact(page, `Источник данных · ${active.source}`));
+      await seen(page.getByRole("heading", { name: "Уходящие лидеры" }));
     });
   } finally { await replaceSnapshot(); }
 });
@@ -293,15 +293,13 @@ async function checkMonthSnapshot() {
   assert.ok(client, "Нет покупателя с деталями");
   await offlineBrowser(1440, async page => {
     await page.goto(route("overview", active.day, client));
-    await seen(exact(page, `Источник данных · ${active.source}`));
     await page.getByRole("button", { name: "Добавить виджет" }).click();
-    await page.getByRole("checkbox", { name: "Сравнение месяцев" }).check();
+    await page.getByRole("switch", { name: "Сравнение месяцев", checked: false }).click();
     await page.getByRole("button", { name: "Добавить виджет" }).click();
     await page.getByRole("button", { name: "Подробности: Сравнение месяцев" }).click();
     await assertMonthPanel(page, active);
     await page.getByRole("button", { name: "Закрыть подробности" }).click();
     if (active.source === "Complete Journey 2.0") {
-      await seen(exact(page, "Покупатели считаются по анонимным ID. Один ID может объединять покупки семьи."));
       await page.getByRole("button", { name: "Подробности: Показатели VIP" }).click();
       await seen(exact(page, "VIP-покупатели"));
       await page.getByRole("button", { name: "Закрыть подробности" }).click();
@@ -378,7 +376,9 @@ test("Историческая проверка, приоритеты и вос�
     const historical = page.getByRole("heading", { name: "Исторический результат выбранного сигнала" }).locator("..");
     const result = april.validation.recency;
     await seen(historical.getByText(new RegExp(`${result.no_purchase} из ${result.selected}`)));
-    await page.getByLabel("Сортировка").selectOption("id");
+    await page.getByLabel("Сортировка").click();
+    await page.getByRole("listbox", { name: "Сортировка" }).getByRole("option", { name: "ID", exact: true }).click();
+    await page.waitForURL(url => url.searchParams.get("sort") === "id");
     const table = page.getByRole("table", { name: "Приоритетные покупатели" });
     const first = table.locator("tbody tr").first();
     const personId = (await first.locator("th").innerText()).trim().slice(1);
@@ -470,12 +470,28 @@ test("Виджеты обзора: компактная сетка, границ
     const beforeUrl = new URL(page.url()).search;
     const card = page.locator('[data-widget-id="frequency"]');
     const storage = () => page.evaluate(() => localStorage.getItem("srez-overview-widgets-v2"));
+    assert.equal(await page.getByRole("region", { name: "Фильтры обзора" }).count(), 0);
     await page.getByRole("button", { name: "Добавить виджет" }).click();
-    await page.getByRole("checkbox", { name: "Сравнение месяцев" }).check();
+    await seen(page.getByText("Включено 6 из 9", { exact: true }));
+    const monthSwitch = page.getByRole("switch", { name: "Сравнение месяцев" });
+    const switchTrack = await monthSwitch.locator(".widget-switch-track").boundingBox();
+    assert.ok(switchTrack);
+    await page.mouse.move(switchTrack.x + 11, switchTrack.y + switchTrack.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(switchTrack.x + 29, switchTrack.y + switchTrack.height / 2, { steps: 5 });
+    await page.mouse.up();
+    assert.equal(await monthSwitch.getAttribute("aria-checked"), "false");
+    await monthSwitch.click();
     await seen(page.locator('[data-widget-id="months"]'));
-    await page.getByRole("checkbox", { name: "Сравнение месяцев" }).uncheck();
-    const width = page.locator('select[aria-label="Ширина: Частота покупок"]');
-    const height = page.getByLabel("Минимальная высота: Частота покупок");
+    await seen(page.getByText("Включено 7 из 9", { exact: true }));
+    await monthSwitch.press("Space");
+    assert.equal(await monthSwitch.getAttribute("aria-checked"), "false");
+    await page.locator(".widget-board-toolbar").click({ position: { x: 400, y: 10 } });
+    assert.equal(await page.locator(".widget-catalog").count(), 0);
+    await page.getByRole("button", { name: "Добавить виджет" }).click();
+    await page.getByRole("button", { name: "Готово" }).click();
+    const width = () => card.locator('[data-resize-edge="right"]').getAttribute("aria-valuenow");
+    const height = () => card.locator('[data-resize-edge="bottom"]').getAttribute("aria-valuenow");
     const dragEdge = async (edge, dx, dy, cancel = false) => {
       const handle = card.locator(`[data-resize-edge="${edge}"]`);
       await handle.scrollIntoViewIfNeeded();
@@ -507,14 +523,14 @@ test("Виджеты обзора: компактная сетка, границ
       await page.locator("[data-resize-preview]").waitFor({ state: "hidden" });
       return initialBox;
     };
-    const originalWidth = await width.inputValue();
+    const originalWidth = await width();
     await dragEdge("right", 150, 0, true);
-    assert.equal(await width.inputValue(), originalWidth);
+    assert.equal(await width(), originalWidth);
     await dragEdge("right", 150, 0);
-    assert.ok(Number(await width.inputValue()) > Number(originalWidth));
-    const originalHeight = await height.inputValue();
+    assert.ok(Number(await width()) > Number(originalWidth));
+    const originalHeight = await height();
     await dragEdge("bottom", 0, 80);
-    assert.ok(Number(await height.inputValue()) > Number(originalHeight));
+    assert.ok(Number(await height()) > Number(originalHeight));
     // Expanded cards expose additional information, while shrinking retains the core figures.
     const frequencyCore = normalized(await card.locator(".widget-card-content").innerText());
     const bottom = card.getByRole("separator", { name: "Изменить высоту: Частота покупок" });
@@ -524,19 +540,20 @@ test("Виджеты обзора: компактная сетка, границ
     for (let i = 0; i < 15; i++) await bottom.press("ArrowUp");
     assert.equal(await card.getByLabel("Динамика частоты покупок").isVisible(), false);
     const basket = page.locator('[data-widget-id="basket"]');
+    await page.getByRole("button", { name: "Добавить виджет" }).click();
     const basketHeight = page.getByLabel("Минимальная высота: Изменение корзины");
     await basketHeight.fill("440");
     const tallRows = await basket.locator(".widget-card-content li:visible").count();
     await basketHeight.fill("128");
     const shortRows = await basket.locator(".widget-card-content li:visible").count();
     assert.ok(tallRows > shortRows, `Корзина: высоких строк ${tallRows}, низких ${shortRows}`);
-    const resizedWidth = await width.inputValue(), resizedHeight = await height.inputValue();
+    const resizedWidth = await width(), resizedHeight = await height();
     await page.reload();
     await page.getByRole("button", { name: "Добавить виджет" }).click();
-    assert.equal(await width.inputValue(), resizedWidth);
-    assert.equal(await height.inputValue(), resizedHeight);
+    assert.equal(await width(), resizedWidth);
+    assert.equal(await height(), resizedHeight);
     assert.equal(new URL(page.url()).search, beforeUrl);
-    await page.getByRole("button", { name: "Скрыть: Частота покупок" }).click();
+    await page.getByRole("switch", { name: "Частота покупок", checked: true }).click();
     assert.equal(await card.count(), 0);
     await page.reload();
     assert.equal(await card.count(), 0);
@@ -642,7 +659,8 @@ test("Сводка руководителя: вклад в выручку, ка�
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.getByRole("button", { name: "Скопировать сводку" }).click();
     await seen(page.getByText("Сводка скопирована", { exact: true }));
-    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await meeting.innerText());
+    const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(clipboard.replace(/\r\n/g, "\n"), await meeting.innerText());
 
     await page.setViewportSize({ width: 390, height: 840 });
     await page.evaluate(() => { document.documentElement.style.fontSize = "150%"; });

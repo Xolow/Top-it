@@ -118,12 +118,41 @@ function edgeName(edge: Edge, title: string) {
   return `Изменить ширину и высоту: ${title}`;
 }
 
+function WidgetSwitch({ label, enabled, onChange }: {
+  label: string;
+  enabled: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  const press = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+
+  return <button type="button" className="widget-choice" role="switch" aria-checked={enabled}
+    onClick={event => {
+      const start = press.current;
+      press.current = null;
+      if (event.detail === 0 || !start || (!start.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6)) {
+        onChange(!enabled);
+      }
+    }}
+    onPointerDown={event => {
+      if (event.isPrimary && event.button === 0) press.current = { x: event.clientX, y: event.clientY, moved: false };
+    }}
+    onPointerMove={event => {
+      const start = press.current;
+      if (event.isPrimary && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 6) start.moved = true;
+    }}>
+    <span className="widget-choice-title">{label}</span>
+    <span className="widget-switch-track" aria-hidden><span className="widget-switch-thumb" /></span>
+  </button>;
+}
+
 export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
   const [settings, setSettings] = useState<BoardState>(() => defaults(widgets));
   const [ready, setReady] = useState(false);
   const [chooser, setChooser] = useState(false);
   const [detailId, setDetailId] = useState<string>();
   const [previewWidget, setPreviewWidget] = useState<OverviewWidget>();
+  const chooserPanel = useRef<HTMLDivElement>(null);
+  const chooserTrigger = useRef<HTMLButtonElement>(null);
   const board = useRef<HTMLDivElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -142,6 +171,17 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
   }, [ready, settings]);
 
   useEffect(() => {
+    if (!chooser) return;
+    const dismissOutside = (event: globalThis.PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element) || chooserPanel.current?.contains(target) || chooserTrigger.current?.contains(target)) return;
+      if (!target.closest(".widget-card-toolbar, .widget-edge")) setChooser(false);
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    return () => document.removeEventListener("pointerdown", dismissOutside);
+  }, [chooser]);
+
+  useEffect(() => {
     const panel = dialog.current;
     if (!panel) return;
     if (selected && !panel.open) panel.showModal();
@@ -154,6 +194,11 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
 
   function update(widget: OverviewWidget, patch: Partial<WidgetState>) {
     setSettings(current => ({ ...current, [widget.id]: { ...(current[widget.id] ?? initial(widget)), ...patch } }));
+  }
+
+  function dismissChooser() {
+    setChooser(false);
+    chooserTrigger.current?.focus({ preventScroll: true });
   }
 
   function startResize(event: PointerEvent<HTMLDivElement>, widget: OverviewWidget, state: WidgetState, edge: Edge) {
@@ -257,25 +302,28 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
   const visible = widgets.filter(widget => (settings[widget.id] ?? initial(widget)).visible);
   return <div className="widget-board-shell">
     <div className="widget-board-toolbar">
-      <button type="button" className="widget-board-action" aria-expanded={chooser} aria-controls="widget-catalog"
+      <button ref={chooserTrigger} type="button" className="widget-board-action" aria-expanded={chooser} aria-controls={chooser ? "widget-catalog" : undefined}
         onClick={() => setChooser(open => !open)}>
         <Plus size={15} aria-hidden /> Добавить виджет
       </button>
-      {chooser && <div className="widget-catalog" id="widget-catalog" onKeyDown={event => {
+      {chooser && <div ref={chooserPanel} className="widget-catalog" id="widget-catalog" onKeyDown={event => {
         if (event.key === "Escape") {
-          setChooser(false);
-          event.currentTarget.parentElement?.querySelector("button")?.focus();
+          event.preventDefault();
+          dismissChooser();
         }
       }}>
-        <fieldset><legend>Виджеты на обзоре</legend>
-          {widgets.map(widget => <label key={widget.id}>
-            <input type="checkbox" checked={(settings[widget.id] ?? initial(widget)).visible}
-              onChange={event => update(widget, { visible: event.target.checked })} /> {widget.title}
-          </label>)}
+        <div className="widget-catalog-heading">
+          <h2>Виджеты на обзоре</h2>
+          <span className="widget-catalog-count">Включено {visible.length} из {widgets.length}</span>
+        </div>
+        <fieldset className="widget-catalog-options"><legend className="sr-only">Виджеты на обзоре</legend>
+          {widgets.map(widget => <WidgetSwitch key={widget.id} label={widget.title}
+            enabled={(settings[widget.id] ?? initial(widget)).visible}
+            onChange={value => update(widget, { visible: value })} />)}
         </fieldset>
         <div className="widget-catalog-actions">
           <button type="button" className="widget-board-action" onClick={() => setSettings(defaults(widgets))}>Сбросить настройки</button>
-          <button type="button" className="widget-board-action" onClick={() => setChooser(false)}>Готово</button>
+          <button type="button" className="widget-board-action widget-catalog-done" onClick={dismissChooser}>Готово</button>
         </div>
       </div>}
     </div>

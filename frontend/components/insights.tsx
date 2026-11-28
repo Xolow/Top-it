@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, type ReactNode } from "react";
+import { PixelMenu } from "./pixel-menu";
 import type {
   InsightsFilters,
   InsightsHref,
@@ -47,13 +48,9 @@ function Select({
   return (
     <label className="insights-field">
       <span>{label}</span>
-      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+      <PixelMenu bare label={label} value={value}
+        options={options.map(option => ({ value: option.id, label: option.label }))}
+        onChange={onChange} />
     </label>
   );
 }
@@ -82,12 +79,14 @@ function Tabs({
   );
 }
 
-function Table({ label, children }: { label: string; children: ReactNode }) {
+function Table({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (
-    <div className="client-table-wrap" role="region" tabIndex={0} aria-label={label}>
-      <table className="client-table insights-table" aria-label={label}>
-        {children}
-      </table>
+    <div className="pixel-table">
+      <div className="client-table-wrap" role="region" tabIndex={0} aria-label={label}>
+        <table className={`client-table insights-table${className ? ` ${className}` : ""}`} aria-label={label}>
+          {children}
+        </table>
+      </div>
     </div>
   );
 }
@@ -128,7 +127,7 @@ export function BuyerMovements({
                 </th>
                 <td>{money(row.baseline)}</td>
                 <td>{money(row.current)}</td>
-                <td>{signed(row.delta)}</td>
+                <td className={row.delta > 0 ? "delta-up" : row.delta < 0 ? "delta-down" : undefined}>{signed(row.delta)}</td>
               </tr>
             ))}
           </tbody>
@@ -211,7 +210,7 @@ export function ComparisonInsights({ report, href }: { report: OverviewReport; h
                     style={{ width: `${(Math.abs(f.value) / max) * 100}%` }}
                   />
                 </div>
-                <strong>{signed(f.displayValue)}</strong>
+                <strong className={f.displayValue < 0 ? "delta-down" : f.displayValue > 0 ? "delta-up" : undefined}>{signed(f.displayValue)}</strong>
               </div>
             ))}
             <div className="insights-factor total">
@@ -281,7 +280,7 @@ export function HistoricalValidation({
           <small>срезов с 28 днями после даты</small>
         </div>
       </div>
-      <Table label="Историческая проверка по месяцам">
+      <Table label="Историческая проверка по месяцам" className="validation-table">
         <thead>
           <tr>
             <th>Срез</th>
@@ -384,13 +383,15 @@ export function PrioritiesPanel({
         >
           <label htmlFor="priority-query">Поиск по ID</label>
           <div>
-            <input
-              id="priority-query"
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="ID покупателя"
-            />
+            <span className="pixel-field">
+              <input
+                id="priority-query"
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="ID покупателя"
+              />
+            </span>
             <button type="submit">Найти</button>
           </div>
         </form>
@@ -429,7 +430,7 @@ export function PrioritiesPanel({
         </p>
       </div>
       {rows.length ? (
-        <Table label="Приоритетные покупатели">
+        <Table label="Приоритетные покупатели" className="priorities-table">
           <thead>
             <tr>
               <th>ID</th>
@@ -466,7 +467,9 @@ export function PrioritiesPanel({
                   {money(row.baselineSpend)} → {money(row.currentSpend)}<br />
                   Изменение: {signed((cents(row.currentSpend) - cents(row.baselineSpend)) / 100)}
                 </td>
-                <td>{row.droppedCategories.join(", ") || "—"}</td>
+                <td className="priority-categories" title={row.droppedCategories.join(", ") || undefined}>
+                  <span>{row.droppedCategories.join(", ") || "—"}</span>
+                </td>
                 <td>
                   <Link
                     prefetch={false}

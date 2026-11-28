@@ -57,6 +57,7 @@ export type Movement = {
   delta: number;
 };
 
+
 export type FilterOption = { id: string; label: string };
 
 export type BuyerContribution = {

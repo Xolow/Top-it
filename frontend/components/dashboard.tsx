@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useId, useLayoutEffect, useRef, useState, useTransition, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, useTransition, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
-  ArrowRight, ArrowUpRight, BriefcaseBusiness, ChartNoAxesCombined, ChevronDown, CircleAlert, CircleHelp,
-  ListChecks, Search, Target, TrendingDown, UsersRound, X, type LucideIcon,
+  ArrowRight, ArrowUpRight, BriefcaseBusiness, CircleAlert,
+  Search, Target, TrendingDown, UsersRound, X, type LucideIcon,
 } from "lucide-react";
 import { DataPulseLogo } from "./data-pulse-logo";
+import { PixelMenu } from "./pixel-menu";
 import { BasketChart, TrendChart, VisitChart, date, money } from "./charts";
 import { ComparisonInsights, HistoricalValidation, PrioritiesPanel, revenueFactors } from "./insights";
 import { LeadershipPanel } from "./leadership";
@@ -20,12 +21,12 @@ import type { BasketLine, Category, DashboardSlice, Detail, MonthComparison, Per
 const RISK = "VIP в зоне риска";
 const ACTIVE = "Активные VIP";
 const SHORT = "VIP: мало истории";
-const tabs: { key: string; label: string; icon?: LucideIcon; title: string; description: string }[] = [
+const tabs: { key: string; label: string; title: string; description: string; icon?: LucideIcon }[] = [
   { key: "overview", label: "Обзор", title: "Уходящие лидеры", description: "Изменения в покупках VIP-домохозяйств" },
   { key: "clients", label: "Клиенты", title: "Домохозяйства", description: "Реестр VIP, сигналы риска и история покупок" },
   { key: "baskets", label: "Корзины", title: "Состав корзины", description: "Последний чек в сравнении с предыдущими покупками" },
-  { key: "validation", label: "Проверка риска", icon: ChartNoAxesCombined, title: "Проверка риска", description: "Как отбор сработал на следующих покупках" },
-  { key: "priorities", label: "Приоритеты", icon: ListChecks, title: "Приоритеты", description: "Покупатели для углублённого анализа" },
+  { key: "validation", label: "Проверка риска", title: "Проверка риска", description: "Как отбор сработал на следующих покупках" },
+  { key: "priorities", label: "Приоритеты", title: "Приоритеты", description: "Покупатели для углублённого анализа" },
   { key: "retention", label: "Удержание", title: "План удержания", description: "Сопоставимые группы и эксперименты для проверки гипотез" },
   { key: "leadership", label: "Сводка", icon: BriefcaseBusiness, title: "Сводка руководителя", description: "Изменения продаж и точки для проверки" },
 ];
@@ -36,7 +37,6 @@ const sortOptions = [
   { key: "id", label: "ID по возрастанию", compare: (a: Person, b: Person) => a.id.localeCompare(b.id, "ru", { numeric: true }) },
   { key: "avg", label: "Средний чек по убыванию", compare: (a: Person, b: Person) => (b.avg ?? 0) - (a.avg ?? 0) },
 ];
-const fmtRate = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 8 });
 const SIDEBAR_KEY = "datapulse-sidebar";
 const SIDEBAR_MIN = 256;
 const SIDEBAR_MAX = 440;
@@ -46,6 +46,18 @@ const SIDEBAR_COMPACT = 88;
 const SIDEBAR_HYSTERESIS = 12;
 const clampSidebar = (width: number) => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(width)));
 const previewWidth = (width: number) => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_COMPACT, Math.round(width)));
+const subscribeHydration = () => () => {};
+const hydrationClient = () => true;
+const hydrationServer = () => false;
+function readSidebar(): { width: number; compact: boolean } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SIDEBAR_KEY) ?? "") as { width?: number; closed?: boolean };
+    const width = typeof saved.width === "number" && Number.isFinite(saved.width) ? clampSidebar(saved.width) : SIDEBAR_DEFAULT;
+    return { width, compact: saved.closed === true };
+  } catch {
+    return { width: SIDEBAR_DEFAULT, compact: false };
+  }
+}
 type SidebarDrag = {
   handle: HTMLDivElement;
   pointerId: number;
@@ -73,87 +85,6 @@ const buyerText = (value: string) => value
   .replaceAll("подходящие домохозяйства", "подходящих покупателей")
   .replaceAll("домохозяйств", "покупателей")
   .replaceAll("домохозяйства", "покупателей");
-
-function MonthMenu({ label, value, options, onChange }: {
-  label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const menuId = useId();
-  const labelId = `${menuId}-label`;
-  const valueId = `${menuId}-value`;
-  const listId = `${menuId}-list`;
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLUListElement>(null);
-  const selectedIndex = options.findIndex(option => option.value === value);
-  const current = options[selectedIndex]?.label ?? "";
-
-  function focusOption(index: number) {
-    const scrollArea = list.current;
-    const buttons = scrollArea?.querySelectorAll<HTMLButtonElement>('button[role="option"]');
-    const option = buttons?.[index];
-    if (!scrollArea || !option) return;
-    option.focus({ preventScroll: true });
-    const bounds = scrollArea.getBoundingClientRect();
-    const item = option.getBoundingClientRect();
-    if (item.top < bounds.top + 4) scrollArea.scrollTop += item.top - bounds.top - 4;
-    else if (item.bottom > bounds.bottom - 4) scrollArea.scrollTop += item.bottom - bounds.bottom + 4;
-  }
-
-  useLayoutEffect(() => {
-    if (open) focusOption(Math.max(0, selectedIndex));
-  }, [open, selectedIndex]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
-    document.addEventListener("pointerdown", onPointer);
-    return () => document.removeEventListener("pointerdown", onPointer);
-  }, [open]);
-
-  function dismiss() {
-    trigger.current?.focus({ preventScroll: true });
-    setOpen(false);
-  }
-
-  function onKeyDown(event: ReactKeyboardEvent) {
-    if (event.key === "Escape" && open) {
-      event.preventDefault();
-      dismiss();
-      return;
-    }
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-    if (!open && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    if (!open) {
-      setOpen(true);
-      return;
-    }
-    const buttons = [...(list.current?.querySelectorAll<HTMLButtonElement>('button[role="option"]') ?? [])];
-    const index = buttons.findIndex(option => option === document.activeElement);
-    if (event.key === "Home") focusOption(0);
-    else if (event.key === "End") focusOption(buttons.length - 1);
-    else focusOption(Math.min(buttons.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1))));
-  }
-
-  return <div className="month-menu" ref={root} onKeyDown={onKeyDown}
-    onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
-    <span id={labelId} className="month-menu-label">{label}</span>
-    <button ref={trigger} type="button" className="month-menu-button" aria-haspopup="listbox"
-      aria-labelledby={`${labelId} ${valueId}`}
-      aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen(isOpen => !isOpen)}>
-      <span id={valueId}>{current}</span><ChevronDown size={15} aria-hidden />
-    </button>
-    {open && <div className="month-menu-frame">
-      <ul ref={list} id={listId} className="month-menu-list" role="listbox" aria-label={label}>
-        {options.map(option => <li key={option.value} role="presentation">
-          <button type="button" role="option" tabIndex={-1} aria-selected={option.value === value}
-            onClick={() => { dismiss(); if (option.value !== value) onChange(option.value); }}>{option.label}</button>
-        </li>)}
-      </ul>
-    </div>}
-  </div>;
-}
 
 function State({ title, children, alert = false }: { title: string; children?: ReactNode; alert?: boolean }) {
   return <div className={`report-state${alert ? " report-state-alert" : ""}`} role={alert ? "alert" : undefined}>
@@ -230,8 +161,8 @@ function ClientTable({ rows, selectedId, navigate, clientHref, overview = false,
 }
 
 function ScrollableTable({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="client-table-wrap" role="region" tabIndex={0} aria-label={label}>
-    {children}
+  return <div className="pixel-table">
+    <div className="client-table-wrap" role="region" tabIndex={0} aria-label={label}>{children}</div>
   </div>;
 }
 
@@ -344,9 +275,16 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
   const shellRef = useRef<HTMLDivElement>(null);
   const separatorRef = useRef<HTMLDivElement>(null);
   const sidebarDrag = useRef<SidebarDrag | null>(null);
-  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
+  const [sidebarState, setSidebarState] = useState({ width: SIDEBAR_DEFAULT, compact: false, ready: false });
   const sidebarWidthRef = useRef(SIDEBAR_DEFAULT);
-  const [sidebarCompact, setSidebarCompact] = useState(false);
+  const hydrated = useSyncExternalStore(subscribeHydration, hydrationClient, hydrationServer);
+  if (hydrated && !sidebarState.ready) {
+    const saved = readSidebar();
+    sidebarWidthRef.current = saved.width;
+    setSidebarState({ width: saved.width, compact: saved.compact, ready: true });
+  }
+  const sidebarWidth = sidebarState.width;
+  const sidebarCompact = sidebarState.compact;
   const tab = tabs.find(({ key }) => key === initialSection) ?? tabs[0];
   const [activeKey, setActiveKey] = useState(tab.key);
   const activeKeyRef = useRef(activeKey);
@@ -403,16 +341,16 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
   }
 
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(SIDEBAR_KEY) ?? "") as { width?: number; closed?: boolean };
-      if (typeof saved.width === "number" && Number.isFinite(saved.width)) {
-        const width = clampSidebar(saved.width);
-        sidebarWidthRef.current = width;
-        setSidebarWidth(width);
-      }
-      if (saved.closed === true) setSidebarCompact(true);
-    } catch { /* нет сохранённой ширины */ }
-  }, []);
+    if (!sidebarState.ready) return;
+    const frame = requestAnimationFrame(() => {
+      const shell = shellRef.current;
+      if (!shell || shell.dataset.sidebar === "boot") return;
+      shell.setAttribute("data-sidebar-ready", "true");
+      document.getElementById("sidebar-boot-compact")?.remove();
+      document.getElementById("sidebar-boot-open")?.remove();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [sidebarState.ready]);
 
   useLayoutEffect(() => {
     placePill();
@@ -430,8 +368,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
   function commitSidebarWidth(next: number, compact = false) {
     const width = compact ? sidebarWidthRef.current : clampSidebar(next);
     paintSidebarWidth(compact ? SIDEBAR_COMPACT : width, compact);
-    setSidebarCompact(compact);
-    setSidebarWidth(width);
+    setSidebarState(current => ({ ...current, width, compact, ready: true }));
     rememberSidebar(width, compact);
   }
 
@@ -693,7 +630,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
       </div>,
       details: <section className="report-panel">
         <Heading title="Частота покупок">Чеков на {isPerson ? "покупателя" : isClient ? "клиента" : "домохозяйство"} за неделю</Heading>
-        {hasTrend ? <><TrendChart trend={data.trend} /><Legend items={[["Активные VIP", "#747b90"], ["В зоне риска", "#5141d8"]]} /></>
+        {hasTrend ? <><TrendChart trend={data.trend} /><Legend items={[["Активные VIP", "var(--chart-comparison)"], ["В зоне риска", "var(--report-accent)"]]} /></>
           : <State title="Динамики за этот период нет" />}
       </section>,
     }, {
@@ -709,7 +646,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
       details: <section className="report-panel">
         <Heading title="Изменение корзины">{selected ? `${unit} #${selected.id} · расходы по категориям, ₽` : "Расходы по категориям, ₽"}</Heading>
         {missingClient || (categories.length ? <><BasketChart categories={categories.slice(0, 5)} />
-          <Legend items={[["Ранее, в среднем", "#969ab2"], ["Последний чек", "#5141d8"]]} /></>
+          <Legend items={[["Ранее, в среднем", "var(--chart-baseline)"], ["Последний чек", "var(--report-accent)"]]} /></>
           : <State title="Категорий в срезе нет" />)}
         {selected && <ReportLink navigate={navigate} to={href("baskets", { client: selected.id })} className="report-link panel-link" target="heading">
           Состав корзины <ArrowRight size={15} aria-hidden />
@@ -763,9 +700,10 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
     return widgets;
   }
 
+  const sidebarBooting = !hydrated || !sidebarState.ready;
   return <div ref={shellRef} className={`report-shell${tab.key === "overview" ? " overview-page" : ""}`}
-    data-sidebar={sidebarCompact ? "compact" : "open"}
-    style={{ ["--sidebar-width" as string]: `${sidebarCompact ? SIDEBAR_COMPACT : sidebarWidth}px` }}>
+    data-sidebar={sidebarBooting ? "boot" : sidebarCompact ? "compact" : "open"}
+    style={sidebarBooting ? undefined : { ["--sidebar-width" as string]: `${sidebarCompact ? SIDEBAR_COMPACT : sidebarWidth}px` }}>
     <a href="#report-main" className="report-skip">К содержанию</a>
     <aside className="report-sidebar">
       <ReportLink navigate={navigate} to={href("overview")} className="report-brand" target="heading" section="overview">
@@ -774,7 +712,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
       </ReportLink>
       <nav className="report-nav" aria-label="Разделы аналитики" ref={navRef}>
         <span className="report-nav-pill" aria-hidden />
-        {tabs.map(({ key, icon: Icon, label }) => {
+        {tabs.map(({ key, label, icon: Icon }) => {
           const name = isPerson && key === "clients" ? "Покупатели" : label;
           return <ReportLink navigate={navigate} key={key} to={href(key)} target="heading" section={key} current={activeKey === key}>
             {Icon ? <Icon className="menu-icon menu-icon-vector" aria-hidden /> : <span className={`menu-icon menu-icon-${key}`} aria-hidden />}
@@ -793,7 +731,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
 
     <main className="report-main" id="report-main" tabIndex={-1}>
       <header className="report-header">
-        <MonthMenu label={data.comparison ? "Сравнение месяцев" : "Дата среза"} value={data.day}
+        <PixelMenu label={data.comparison ? "Сравнение месяцев" : "Дата среза"} value={data.day}
           options={dates.map(day => ({ value: day, label: comparisons[day] ? `${month(comparisons[day].baseline_start)} — ${month(comparisons[day].current_start)}` : showDate(day) }))}
           onChange={day => navigate(href(tab.key, { day }))} />
       </header>
@@ -822,11 +760,9 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
                 <label className="registry-search"><span className="sr-only">Найти по ID</span><Search size={17} aria-hidden />
                   <input type="search" name="household-search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Найти по ID" />
                 </label>
-                <label className="report-select"><span className="sr-only">Сортировка реестра</span>
-                  <select aria-label="Сортировка реестра" value={sort} onChange={e => setSort(e.target.value)}>
-                    {sortOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
-                  </select><ChevronDown size={15} aria-hidden />
-                </label>
+                <PixelMenu bare label="Сортировка реестра" value={sort}
+                  options={sortOptions.map(option => ({ value: option.key, label: option.label }))}
+                  onChange={setSort} />
               </div>
               <div className="registry-segments" role="group" aria-label="Сегмент">
                 {[{ key: "", label: "Все VIP" }, { key: RISK, label: "В зоне риска" }, { key: ACTIVE, label: "Активные" },
@@ -876,7 +812,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
               </div>
               {missingClient || (categories.length ? <>
                 <BasketChart categories={categories.slice(0, 7)} />
-                <Legend items={[["Ранее, в среднем", "#969ab2"], ["Последний чек", "#5141d8"]]} />
+                <Legend items={[["Ранее, в среднем", "var(--chart-baseline)"], ["Последний чек", "var(--report-accent)"]]} />
                 <div className="category-comparison-label">
                   <h3>Сравнение по категориям</h3>
                   <p className="report-hint">Стрелка показывает переход от среднего по предыдущим чекам к последнему чеку. Количество в исходных единицах товаров.</p>
@@ -926,20 +862,6 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
           </>}
 
         </div>
-        <footer className="report-footer"><CircleHelp size={16} aria-hidden />
-          <div>
-            <p className="report-provenance">
-              <span>Источник данных · {data.source}</span>
-              {data.run_id && <span title={data.run_id}>Публикация · {data.run_id.slice(0, 12)}</span>}
-            </p>
-            {isPerson && <p>Покупатели считаются по анонимным ID. Один ID может объединять покупки семьи.</p>}
-            <p>Единица анализа — {isPerson ? "анонимный ID покупателя" : isClient ? "клиент" : "домохозяйство"}. {data.source_currency === "RUB" ? "Суммы в исходных рублях." : "Суммы пересчитаны в рубли."}</p>
-            {data.exchange_rate && <p>
-              Курс на {showDate(data.exchange_rate.as_of)} · 1 доллар США = {fmtRate.format(Number(data.exchange_rate.rate))} ₽.
-              {" "}<a href={data.exchange_rate.source}>Банк России</a>
-            </p>}
-          </div>
-        </footer>
       </div>
     </main>
   </div>;
@@ -1041,14 +963,12 @@ function EvidencePanel({ evidence, filters, href, navigate, person, buyerInput }
           <h3>Чеки за выбранные месяцы</h3>
           <label className="report-field">
             <span>Чек покупателя</span>
-            <span className="report-select">
-              <select value={selected.id} onChange={event => navigate(href({ receipt: event.target.value }))}>
-                {receipts.map(receipt => <option key={receipt.id} value={receipt.id}>
-                  {showDate(receipt.day)} · №{receipt.id} · Магазин №{receipt.store} · {money(receipt.sales)}
-                </option>)}
-              </select>
-              <ChevronDown size={15} aria-hidden />
-            </span>
+            <PixelMenu bare label="Чек покупателя" value={selected.id}
+              options={receipts.map(receipt => ({
+                value: receipt.id,
+                label: `${showDate(receipt.day)} · №${receipt.id} · Магазин №${receipt.store} · ${money(receipt.sales)}`,
+              }))}
+              onChange={receipt => navigate(href({ receipt }))} />
           </label>
           {filters.category && <p className="report-hint">В сумме и строках чека показана категория «{filters.category}».</p>}
         </div>

@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, rmSync } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -34,15 +34,29 @@ type Change = { id: string; baseline: number; current: number };
 type StoreCategoryTotals = Omit<StoreCategoryCell, "delta">;
 type Db = {
   database: DatabaseSync;
+  directory: string;
   stores: FilterOption[];
   categories: FilterOption[];
 };
 const opened = new Map<string, Promise<Db>>();
+const archives = new Set<Db>();
 const leadershipReports = new WeakMap<Db, WeakMap<Slice, Map<string, LeadershipReport>>>();
 const order = new Intl.Collator("ru", { numeric: true });
 const cacheLimit = 3;
 const leadershipMapLimit = 6;
 const leadershipScopeLimit = 12;
+
+function closeArchive(archive: Db) {
+  archives.delete(archive);
+  archive.database.close();
+  rmSync(archive.directory, { recursive: true, force: true });
+}
+
+process.once("exit", () => {
+  for (const archive of archives) {
+    try { closeArchive(archive); } catch { /* Best-effort cleanup during shutdown. */ }
+  }
+});
 
 export class AnalyticsUnavailable extends Error {
   constructor() {
@@ -51,7 +65,7 @@ export class AnalyticsUnavailable extends Error {
 }
 
 async function unpack(path: string, run: string): Promise<Db> {
-  const directory = await mkdtemp(join(tmpdir(), "top-it-analytics-"));
+  const directory = await mkdtemp(join(process.env.RFM_ANALYTICS_TMPDIR || tmpdir(), "top-it-analytics-"));
   const location = join(directory, "publication.sqlite");
   let database: DatabaseSync | undefined;
   try {
@@ -59,24 +73,19 @@ async function unpack(path: string, run: string): Promise<Db> {
     database = new DatabaseSync(location, { readOnly: true });
     const identity = database.prepare("SELECT run_id, schema_version FROM publication").get();
     if (identity?.run_id !== run || identity.schema_version !== 1) throw new AnalyticsUnavailable();
-    const stores = database
-      .prepare("SELECT DISTINCT store_id AS id FROM receipts")
-      .all()
-      .map((item) => String(item.id))
-      .sort(order.compare)
-      .map((id) => ({ id, label: `Магазин №${id}` }));
-    const categories = database
-      .prepare("SELECT DISTINCT category AS id FROM receipt_categories")
-      .all()
-      .map((item) => String(item.id))
-      .sort(order.compare)
-      .map((id) => ({ id, label: id }));
-    return { database, stores, categories };
+    const stores = database.prepare("SELECT DISTINCT store_id AS id FROM receipts").all()
+      .map(item => String(item.id)).sort(order.compare)
+      .map(id => ({ id, label: `Магазин №${id}` }));
+    const categories = database.prepare("SELECT DISTINCT category AS id FROM receipt_categories").all()
+      .map(item => String(item.id)).sort(order.compare)
+      .map(id => ({ id, label: id }));
+    const archive = { database, directory, stores, categories };
+    archives.add(archive);
+    return archive;
   } catch (error) {
     database?.close();
+    await rm(directory, { recursive: true, force: true }).catch(() => {});
     throw error;
-  } finally {
-    await rm(directory, { recursive: true, force: true });
   }
 }
 
@@ -102,7 +111,9 @@ async function publishedAnalytics(snapshot: Slice, snapshotPath?: string): Promi
         if (oldest) opened.delete(oldest);
         // Let in-flight readers finish their synchronous queries before closing.
         void stale?.then(
-          (value) => setImmediate(() => value.database.close()),
+          (value) => setImmediate(() => {
+            try { closeArchive(value); } catch (error) { console.warn("Could not clean up the analytics archive", error); }
+          }),
           () => {}
         );
       }
@@ -110,6 +121,7 @@ async function publishedAnalytics(snapshot: Slice, snapshotPath?: string): Promi
     try {
       return await pending;
     } catch {
+      if (opened.get(key) === pending) opened.delete(key);
       /* Try a matching bundled publication. */
     }
   }
