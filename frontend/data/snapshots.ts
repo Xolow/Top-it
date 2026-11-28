@@ -1,8 +1,11 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
 import type { ExchangeRate, Person, Slice } from "./types";
 
 const riskSegment = "VIP в зоне риска";
+const decompress = promisify(gunzip);
 
 let cached: { path: string; version: string; slices: Slice[] } | undefined;
 
@@ -35,15 +38,30 @@ function isSlice(value: unknown): value is Slice {
     && isRecord(slice.details);
 }
 
+async function locateSnapshot() {
+  const override = process.env.RFM_SNAPSHOT_PATH;
+  const path = override ?? join(process.cwd(), "..", "output", "frontend.json");
+  const file = await stat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (override !== undefined || error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (file) return { path, file, compressed: false };
+
+  const bundled = join(process.cwd(), "data", "published.json.gz");
+  return { path: bundled, file: await stat(bundled, { bigint: true }), compressed: true };
+}
+
 export async function readSnapshots() {
-  const path = process.env.RFM_SNAPSHOT_PATH ?? join(process.cwd(), "..", "output", "frontend.json");
   try {
-    const file = await stat(path, { bigint: true });
+    const { path, file, compressed } = await locateSnapshot();
     const version = `${file.ino}:${file.size}:${file.mtimeNs}`;
     if (cached?.path === path && cached.version === version) {
       return { slices: cached.slices };
     }
-    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+    const json = compressed
+      ? (await decompress(await readFile(path))).toString("utf8")
+      : await readFile(path, "utf8");
+    const parsed: unknown = JSON.parse(json);
     const slices = isRecord(parsed) ? Object.values(parsed) : [];
     if (!slices.length || !slices.every(isSlice)) throw new Error("Invalid RFM snapshot");
     slices.sort((a, b) => b.day.localeCompare(a.day));
