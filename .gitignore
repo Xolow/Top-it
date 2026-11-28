@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# RFM source files, generated reports and local ETL lock.
+/data/raw/
+/output/

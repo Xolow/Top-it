@@ -1,0 +1,16 @@
+# The primary slice defaults to the last observed complete trading day.
+# Override as_of and comparison_as_of to ISO dates when certifying another period.
+[analysis]
+comparison_offset_days = 56
+window_days = 56
+rfm_days = 112
+vip_quantile = 0.8
+minimum_baseline_purchases = 2
+frequency_ratio = 0.5
+minimum_prior_days = 3
+pause_multiplier = 2.0
+basket_history = 5
+category_repeat = 2
+stock_up_multiplier = 2.0
+minimum_stock_up_history = 3
+minimum_hypothesis_sample = 30

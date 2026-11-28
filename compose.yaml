@@ -1,0 +1,78 @@
+x-bi: &bi
+  image: top-it-superset:6.1.0
+  build:
+    context: .
+    dockerfile: docker/superset/Dockerfile
+  environment:
+    SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:?run make setup}
+    SUPERSET_ADMIN_USERNAME: ${SUPERSET_ADMIN_USERNAME:-admin}
+    SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:?run make setup}
+    SUPERSET_PUBLIC_URL: http://127.0.0.1:${SUPERSET_PORT:-8088}
+    CLICKHOUSE_HOST: clickhouse
+    CLICKHOUSE_DATABASE: rfm
+    CLICKHOUSE_READER_PASSWORD: ${CLICKHOUSE_READER_PASSWORD:?run make setup}
+  volumes:
+    - superset-data:/app/superset_home
+
+services:
+  clickhouse:
+    image: clickhouse:26.8.44.3
+    environment:
+      CLICKHOUSE_USER: rfm_owner
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_OWNER_PASSWORD:?run make setup}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
+      CLICKHOUSE_LOADER_PASSWORD: ${CLICKHOUSE_LOADER_PASSWORD:?run make setup}
+      CLICKHOUSE_READER_PASSWORD: ${CLICKHOUSE_READER_PASSWORD:?run make setup}
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./config/clickhouse/initialize.sh:/docker-entrypoint-initdb.d/10-rfm.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse client --user rfm_loader --password \"$$CLICKHOUSE_LOADER_PASSWORD\" --database rfm --query 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 12s
+  superset-init:
+    <<: *bi
+    command: ["/app/.venv/bin/python", "/app/rfm_superset/bootstrap.py", "init"]
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+  superset:
+    <<: *bi
+    ports:
+      - "127.0.0.1:${SUPERSET_PORT:-8088}:8088"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      superset-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8088/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 15s
+  etl:
+    profiles: [tools]
+    image: top-it-etl:0.1.0
+    build:
+      context: .
+      dockerfile: docker/etl/Dockerfile
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    environment:
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_DATABASE: rfm
+      CLICKHOUSE_LOADER_USER: rfm_loader
+      CLICKHOUSE_LOADER_PASSWORD: ${CLICKHOUSE_LOADER_PASSWORD:?run make setup}
+      CLICKHOUSE_READER_PASSWORD: ${CLICKHOUSE_READER_PASSWORD:?run make setup}
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    volumes:
+      - ./data/raw:/app/data/raw
+      - ./output:/app/output
+
+volumes:
+  clickhouse-data:
+  superset-data:

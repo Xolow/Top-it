@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "top-it-rfm"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "clickhouse-connect==0.10.0",
+  "numpy==2.2.6",
+  "pandas==2.2.3",
+  "rdata==1.1.0",
+  "PyYAML==6.0.3",
+  "XlsxWriter==3.2.9",
+  "reportlab==4.4.9",
+]
+
+[project.optional-dependencies]
+test = ["pytest==8.4.2", "openpyxl==3.1.5", "pypdf==6.9.1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
