@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useTransition, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
-  Activity, ArrowRight, ArrowUpRight, CalendarDays, ChevronDown, CircleAlert, CircleHelp,
-  LayoutGrid, Radio, Search, ShoppingBasket, Target, TrendingDown, UsersRound, X,
+  ArrowRight, ArrowUpRight, ChevronDown, CircleAlert, CircleHelp,
+  Search, Target, TrendingDown, UsersRound, X,
 } from "lucide-react";
+import { DataPulseLogo } from "./data-pulse-logo";
 import { BasketChart, TrendChart, VisitChart, date, money } from "./charts";
 import type { Category, DashboardSlice, Detail, MonthComparison, Person, SegmentSummary } from "../data/types";
 
@@ -14,10 +15,10 @@ const RISK = "VIP в зоне риска";
 const ACTIVE = "Активные VIP";
 const SHORT = "VIP: мало истории";
 const tabs = [
-  { key: "overview", label: "Обзор", icon: LayoutGrid, title: "Уходящие лидеры", description: "Изменения в покупках VIP-домохозяйств" },
-  { key: "clients", label: "Клиенты", icon: UsersRound, title: "Домохозяйства", description: "Реестр VIP, сигналы риска и история покупок" },
-  { key: "baskets", label: "Корзины", icon: ShoppingBasket, title: "Состав корзины", description: "Последний чек в сравнении с предыдущими покупками" },
-  { key: "retention", label: "Удержание", icon: Target, title: "План удержания", description: "Сопоставимые группы и эксперименты для проверки гипотез" },
+  { key: "overview", label: "Обзор", icon: "overview", title: "Уходящие лидеры", description: "Изменения в покупках VIP-домохозяйств" },
+  { key: "clients", label: "Клиенты", icon: "clients", title: "Домохозяйства", description: "Реестр VIP, сигналы риска и история покупок" },
+  { key: "baskets", label: "Корзины", icon: "baskets", title: "Состав корзины", description: "Последний чек в сравнении с предыдущими покупками" },
+  { key: "retention", label: "Удержание", icon: "retention", title: "План удержания", description: "Сопоставимые группы и эксперименты для проверки гипотез" },
 ];
 const sortOptions = [
   { key: "spend", label: "Траты по убыванию", compare: (a: Person, b: Person) => b.total - a.total },
@@ -27,6 +28,25 @@ const sortOptions = [
   { key: "avg", label: "Средний чек по убыванию", compare: (a: Person, b: Person) => (b.avg ?? 0) - (a.avg ?? 0) },
 ];
 const fmtRate = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 8 });
+const SIDEBAR_KEY = "datapulse-sidebar";
+const SIDEBAR_MIN = 256;
+const SIDEBAR_MAX = 440;
+const SIDEBAR_DEFAULT = 288;
+const SIDEBAR_COLLAPSE = SIDEBAR_MIN - 40;
+const SIDEBAR_COMPACT = 88;
+const SIDEBAR_HYSTERESIS = 12;
+const clampSidebar = (width: number) => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(width)));
+const previewWidth = (width: number) => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_COMPACT, Math.round(width)));
+type SidebarDrag = {
+  handle: HTMLDivElement;
+  pointerId: number;
+  startX: number;
+  startWidth: number;
+  startCompact: boolean;
+  compact: boolean;
+  nextWidth: number;
+  frame: number;
+};
 const fmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
 const quantityFormatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const quantity = (value: number | null | undefined) => value == null ? "—" : quantityFormatter.format(value);
@@ -41,6 +61,83 @@ const buyerText = (value: string) => value
   .replaceAll("подходящие домохозяйства", "подходящих покупателей")
   .replaceAll("домохозяйств", "покупателей")
   .replaceAll("домохозяйства", "покупателей");
+
+function MonthMenu({ label, value, options, onChange }: {
+  label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const selectedIndex = options.findIndex(option => option.value === value);
+  const current = options[selectedIndex]?.label ?? "";
+
+  function focusOption(index: number) {
+    const scrollArea = list.current;
+    const buttons = scrollArea?.querySelectorAll<HTMLButtonElement>('button[role="option"]');
+    const option = buttons?.[index];
+    if (!scrollArea || !option) return;
+    option.focus({ preventScroll: true });
+    const bounds = scrollArea.getBoundingClientRect();
+    const item = option.getBoundingClientRect();
+    if (item.top < bounds.top + 4) scrollArea.scrollTop += item.top - bounds.top - 4;
+    else if (item.bottom > bounds.bottom - 4) scrollArea.scrollTop += item.bottom - bounds.bottom + 4;
+  }
+
+  useLayoutEffect(() => {
+    if (open) focusOption(Math.max(0, selectedIndex));
+  }, [open, selectedIndex]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", onPointer);
+    return () => document.removeEventListener("pointerdown", onPointer);
+  }, [open]);
+
+  function dismiss() {
+    trigger.current?.focus({ preventScroll: true });
+    setOpen(false);
+  }
+
+  function onKeyDown(event: ReactKeyboardEvent) {
+    if (event.key === "Escape" && open) {
+      event.preventDefault();
+      dismiss();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    if (!open && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    if (!open) {
+      setOpen(true);
+      return;
+    }
+    const buttons = [...(list.current?.querySelectorAll<HTMLButtonElement>('button[role="option"]') ?? [])];
+    const index = buttons.findIndex(option => option === document.activeElement);
+    if (event.key === "Home") focusOption(0);
+    else if (event.key === "End") focusOption(buttons.length - 1);
+    else focusOption(Math.min(buttons.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1))));
+  }
+
+  return <div className="month-menu" ref={root} onKeyDown={onKeyDown}
+    onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
+    <span className="month-menu-label">{label}</span>
+    <button ref={trigger} type="button" className="month-menu-button" aria-haspopup="listbox"
+      aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen(isOpen => !isOpen)}>
+      {current}<ChevronDown size={15} aria-hidden />
+    </button>
+    {open && <div className="month-menu-frame">
+      <ul ref={list} id={listId} className="month-menu-list" role="listbox" aria-label={label}>
+        {options.map(option => <li key={option.value} role="presentation">
+          <button type="button" role="option" tabIndex={-1} aria-selected={option.value === value}
+            onClick={() => { dismiss(); if (option.value !== value) onChange(option.value); }}>{option.label}</button>
+        </li>)}
+      </ul>
+    </div>}
+  </div>;
+}
 
 function State({ title, children, alert = false }: { title: string; children?: ReactNode; alert?: boolean }) {
   return <div className={`report-state${alert ? " report-state-alert" : ""}`} role={alert ? "alert" : undefined}>
@@ -83,13 +180,13 @@ function BasketSignals({ category }: { category: Category }) {
 }
 
 type FocusTarget = "heading" | "detail" | "";
-type Navigate = (path: string, target?: FocusTarget) => void;
+type Navigate = (path: string, target?: FocusTarget, delay?: number) => void;
 
-function ReportLink({ to, navigate, children, target = "", className, current }: {
-  to: string; navigate: Navigate; children: ReactNode; target?: FocusTarget; className?: string; current?: boolean;
+function ReportLink({ to, navigate, children, target = "", className, current, section, onPick, defer = false }: {
+  to: string; navigate: Navigate; children: ReactNode; target?: FocusTarget; className?: string; current?: boolean; section?: string; onPick?: () => void; defer?: boolean;
 }) {
-  return <Link href={to} className={className} aria-current={current ? "page" : undefined} scroll={false} prefetch={target === "detail" ? false : undefined}
-    onNavigate={event => { event.preventDefault(); navigate(to, target); }}>{children}</Link>;
+  return <Link href={to} className={className} data-section={section} aria-current={current ? "page" : undefined} scroll={false} prefetch={target === "detail" ? false : undefined}
+    onNavigate={event => { event.preventDefault(); onPick?.(); navigate(to, target, defer ? 200 : 0); }}>{children}</Link>;
 }
 
 function ClientTable({ rows, selectedId, navigate, clientHref, overview = false, isClient = false, isPerson = false }: {
@@ -181,7 +278,19 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
   const focusAfter = useRef("");
   const heading = useRef<HTMLHeadingElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const separatorRef = useRef<HTMLDivElement>(null);
+  const sidebarDrag = useRef<SidebarDrag | null>(null);
+  const pendingSection = useRef<string | null>(null);
+  const navTimer = useRef(0);
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
+  const sidebarWidthRef = useRef(SIDEBAR_DEFAULT);
+  const [sidebarCompact, setSidebarCompact] = useState(false);
   const tab = tabs.find(({ key }) => key === initialSection) ?? tabs[0];
+  const [activeKey, setActiveKey] = useState(tab.key);
+  const activeKeyRef = useRef(activeKey);
+  activeKeyRef.current = activeKey;
   const isClient = data.analysis_unit === "client";
   const isPerson = data.source === "Complete Journey 2.0" && !!data.comparison;
   const unit = isPerson ? "Человек" : isClient ? "Клиент" : "Домохозяйство";
@@ -211,6 +320,168 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
     target?.focus();
   }, [pending, route]);
 
+  useEffect(() => {
+    if (pendingSection.current && tab.key !== pendingSection.current) return;
+    pendingSection.current = null;
+    setActiveKey(tab.key);
+  }, [tab.key]);
+
+  function placePill() {
+    const nav = navRef.current;
+    const link = nav?.querySelector<HTMLElement>(`[data-section="${activeKeyRef.current}"]`);
+    const pill = nav?.querySelector<HTMLElement>(".report-nav-pill");
+    if (!link || !pill || !link.offsetWidth) return;
+    const next = { x: link.offsetLeft, y: link.offsetTop, w: link.offsetWidth, h: link.offsetHeight };
+    pill.style.width = `${next.w}px`;
+    pill.style.height = `${next.h}px`;
+    pill.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`;
+    pill.dataset.ready = "true";
+  }
+
+  function rememberSidebar(width: number, closed: boolean) {
+    sidebarWidthRef.current = width;
+    try { localStorage.setItem(SIDEBAR_KEY, JSON.stringify({ width, closed })); } catch { /* хранилище может быть недоступно */ }
+  }
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SIDEBAR_KEY) ?? "") as { width?: number; closed?: boolean };
+      if (typeof saved.width === "number" && Number.isFinite(saved.width)) {
+        const width = clampSidebar(saved.width);
+        sidebarWidthRef.current = width;
+        setSidebarWidth(width);
+      }
+      if (saved.closed === true) setSidebarCompact(true);
+    } catch { /* нет сохранённой ширины */ }
+  }, []);
+
+  useLayoutEffect(() => {
+    placePill();
+  }, [activeKey, sidebarCompact]);
+
+  function paintSidebarWidth(width: number, compact: boolean) {
+    const shell = shellRef.current;
+    if (shell) {
+      shell.dataset.sidebar = compact ? "compact" : "open";
+      shell.style.setProperty("--sidebar-width", `${width}px`);
+    }
+    separatorRef.current?.setAttribute("aria-valuenow", String(width));
+  }
+
+  function commitSidebarWidth(next: number, compact = false) {
+    const width = compact ? sidebarWidthRef.current : clampSidebar(next);
+    paintSidebarWidth(compact ? SIDEBAR_COMPACT : width, compact);
+    setSidebarCompact(compact);
+    setSidebarWidth(width);
+    rememberSidebar(width, compact);
+  }
+
+  function startResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!event.isPrimary || event.button !== 0 || sidebarDrag.current) return;
+    event.preventDefault();
+    const handle = event.currentTarget;
+    handle.focus({ preventScroll: true });
+    handle.setPointerCapture(event.pointerId);
+    const startWidth = handle.parentElement?.getBoundingClientRect().width
+      ?? (sidebarCompact ? SIDEBAR_COMPACT : sidebarWidthRef.current);
+    shellRef.current?.setAttribute("data-resizing", "true");
+    paintSidebarWidth(Math.round(startWidth), sidebarCompact);
+    sidebarDrag.current = {
+      handle, pointerId: event.pointerId, startX: event.clientX,
+      startWidth, startCompact: sidebarCompact, compact: sidebarCompact, nextWidth: startWidth, frame: 0,
+    };
+  }
+
+  function previewResize(drag: SidebarDrag, clientX: number) {
+    drag.nextWidth = previewWidth(drag.startWidth + clientX - drag.startX);
+    const threshold = SIDEBAR_COLLAPSE + (drag.compact ? SIDEBAR_HYSTERESIS : -SIDEBAR_HYSTERESIS);
+    drag.compact = drag.nextWidth < threshold;
+  }
+
+  function moveResize(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = sidebarDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    previewResize(drag, event.clientX);
+    if (drag.frame) return;
+    drag.frame = requestAnimationFrame(() => {
+      drag.frame = 0;
+      paintSidebarWidth(drag.nextWidth, drag.compact);
+    });
+  }
+
+  function endResize(pointerId?: number) {
+    const drag = sidebarDrag.current;
+    if (!drag || (pointerId !== undefined && drag.pointerId !== pointerId)) return;
+    sidebarDrag.current = null;
+    cancelAnimationFrame(drag.frame);
+    shellRef.current?.removeAttribute("data-resizing");
+    if (drag.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
+    return drag;
+  }
+
+  function finishResize(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = endResize(event.pointerId);
+    if (!drag) return;
+    previewResize(drag, event.clientX);
+    commitSidebarWidth(drag.nextWidth, drag.compact);
+  }
+
+  function cancelResize(pointerId?: number) {
+    const drag = endResize(pointerId);
+    if (drag) paintSidebarWidth(drag.startCompact ? SIDEBAR_COMPACT : sidebarWidthRef.current, drag.startCompact);
+  }
+
+  function resizeFromKey(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (sidebarDrag.current) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        cancelResize();
+      }
+      return;
+    }
+    const step = event.shiftKey ? 32 : 16;
+    const current = sidebarWidthRef.current;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      if (!event.repeat) commitSidebarWidth(current, !sidebarCompact);
+      return;
+    }
+    if (event.key === "Home" || (event.key === "ArrowLeft" && (sidebarCompact || current <= SIDEBAR_MIN))) {
+      event.preventDefault();
+      commitSidebarWidth(current, true);
+      return;
+    }
+    let next = current;
+    if (event.key === "ArrowLeft") next = current - step;
+    else if (event.key === "ArrowRight") next = sidebarCompact ? current : current + step;
+    else if (event.key === "End") next = SIDEBAR_MAX;
+    else return;
+    event.preventDefault();
+    commitSidebarWidth(next);
+  }
+
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    const observer = new ResizeObserver(placePill);
+    if (nav) observer.observe(nav);
+    const cancel = () => cancelResize();
+    window.addEventListener("blur", cancel);
+    window.addEventListener("resize", cancel);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("resize", cancel);
+      endResize();
+    };
+  }, []);
+
+  function openSection(key: string) {
+    pendingSection.current = key;
+    activeKeyRef.current = key;
+    placePill();
+    setActiveKey(key);
+  }
+
   function href(section: string, { client = carriedClient, day = data.day }: { client?: string; day?: string } = {}) {
     const params = new URLSearchParams(route);
     params.set("section", section);
@@ -220,14 +491,24 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
     return "/?" + params;
   }
 
-  function navigate(path: string, target: FocusTarget = "") {
+  function navigate(path: string, target: FocusTarget = "", delay = 0) {
     if (path === "/?" + route) {
       if (target === "detail") detailHeading.current?.focus();
       if (target === "heading") heading.current?.focus();
       return;
     }
     focusAfter.current = target;
-    startTransition(() => router.push(path, { scroll: false }));
+    if (navTimer.current) window.clearTimeout(navTimer.current);
+    const go = () => {
+      navTimer.current = 0;
+      startTransition(() => router.push(path, { scroll: false }));
+    };
+    if (delay > 0) {
+      void router.prefetch(path);
+      navTimer.current = window.setTimeout(go, delay);
+      return;
+    }
+    go();
   }
 
   const clientOptions = data.people.slice().sort(sortOptions[3].compare);
@@ -245,33 +526,38 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
     {data.people.length ? "Выберите доступный ID или другую дату." : isPerson ? "На эту дату в реестре нет VIP-покупателей." : isClient ? "На эту дату в реестре нет VIP-клиентов." : "На эту дату в реестре нет VIP-домохозяйств."}
   </State>;
 
-  return <div className="report-shell">
+  return <div ref={shellRef} className="report-shell" data-sidebar={sidebarCompact ? "compact" : "open"}
+    style={{ ["--sidebar-width" as string]: `${sidebarCompact ? SIDEBAR_COMPACT : sidebarWidth}px` }}>
     <a href="#report-main" className="report-skip">К содержанию</a>
     <aside className="report-sidebar">
-      <ReportLink navigate={navigate} to={href("overview")} className="report-brand" target="heading">
-        <span className="report-brand-icon"><Activity size={21} aria-hidden /></span>
-        <span>срез<small>RFM-аналитика</small></span>
+      <ReportLink navigate={navigate} to={href("overview")} className="report-brand" target="heading" defer onPick={() => openSection("overview")}>
+        <DataPulseLogo />
+        <span className="sr-only">DATA PULSE</span>
       </ReportLink>
-      <nav className="report-nav" aria-label="Разделы аналитики">
-        {tabs.map(({ key, icon: Icon, label }) => <ReportLink navigate={navigate} key={key} to={href(key)} target="heading" current={tab.key === key}>
-          <Icon size={18} aria-hidden /><span>{isPerson && key === "clients" ? "Покупатели" : label}</span>
-        </ReportLink>)}
+      <nav className="report-nav" aria-label="Разделы аналитики" ref={navRef}>
+        <span className="report-nav-pill" aria-hidden />
+        {tabs.map(({ key, icon, label }) => {
+          const name = isPerson && key === "clients" ? "Покупатели" : label;
+          return <ReportLink navigate={navigate} key={key} to={href(key)} target="heading" section={key} current={activeKey === key} defer onPick={() => openSection(key)}>
+            <span className={`menu-icon menu-icon-${icon}`} aria-hidden />
+            <span className="menu-label">{name}</span>
+            <span className="menu-tooltip" aria-hidden>{name}</span>
+          </ReportLink>;
+        })}
       </nav>
+      <div ref={separatorRef} className="sidebar-resize" role="separator" aria-orientation="vertical"
+        aria-label="Ширина меню" aria-valuemin={SIDEBAR_COMPACT} aria-valuemax={SIDEBAR_MAX}
+        aria-valuenow={sidebarCompact ? SIDEBAR_COMPACT : sidebarWidth}
+        tabIndex={0} onPointerDown={startResize} onPointerMove={moveResize} onPointerUp={finishResize}
+        onPointerCancel={event => cancelResize(event.pointerId)} onLostPointerCapture={event => cancelResize(event.pointerId)}
+        onKeyDown={resizeFromKey} />
     </aside>
 
     <main className="report-main" id="report-main" tabIndex={-1}>
       <header className="report-header">
-        <div className="report-source"><Radio size={15} aria-hidden /><span>Источник данных · {data.source}</span>
-          <span className="source-divider" aria-hidden />
-          <span>Публикация ClickHouse</span>
-          {data.run_id && <span className="run-id" title={data.run_id}>Запуск {data.run_id}</span>}
-        </div>
-        <label className="report-date"><span>{data.comparison ? "Сравнение месяцев" : "Дата среза"}</span><span className="report-select">
-          <CalendarDays size={16} aria-hidden />
-          <select aria-label={data.comparison ? "Сравнение месяцев" : "Дата среза"} value={data.day} onChange={(e) => navigate(href(tab.key, { day: e.target.value }))}>
-            {dates.map(day => <option key={day} value={day}>{comparisons[day] ? `${month(comparisons[day].baseline_start)} — ${month(comparisons[day].current_start)}` : showDate(day)}</option>)}
-          </select><ChevronDown size={15} aria-hidden />
-        </span></label>
+        <MonthMenu label={data.comparison ? "Сравнение месяцев" : "Дата среза"} value={data.day}
+          options={dates.map(day => ({ value: day, label: comparisons[day] ? `${month(comparisons[day].baseline_start)} — ${month(comparisons[day].current_start)}` : showDate(day) }))}
+          onChange={day => navigate(href(tab.key, { day }))} />
       </header>
       <div className="report-page">
         <div className="report-title">

@@ -94,6 +94,103 @@ test("Месячные срезы: RFM, сегменты, корзины и пе
   await checkMonthSnapshot();
 });
 
+test("Список месяцев прокручивается отдельно и управляется с клавиатуры", async () => {
+  await offlineBrowser(375, async page => {
+    await page.goto(route("overview"));
+    const trigger = page.locator(".month-menu-button");
+    const list = page.getByRole("listbox", { name: "Сравнение месяцев" });
+    await trigger.press("ArrowDown");
+    await seen(list);
+    const selected = list.getByRole("option", { selected: true });
+    assert.ok(await selected.evaluate(element => element === document.activeElement));
+    await page.keyboard.press("End");
+    const last = list.getByRole("option").last();
+    assert.ok(await last.evaluate(element => element === document.activeElement));
+    assert.ok(await list.evaluate(element => element.scrollTop > 0));
+    assert.ok(await list.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight;
+    }));
+    await list.hover();
+    await page.mouse.wheel(0, 600);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    await page.keyboard.press("Escape");
+    assert.equal(await list.count(), 0);
+    assert.ok(await trigger.evaluate(element => element === document.activeElement));
+    await trigger.click();
+    await seen(list);
+    await page.mouse.click(4, 4);
+    assert.equal(await list.count(), 0);
+  });
+});
+
+test("Боковое меню меняет ширину, отменяет жест и сохраняет навигацию при сворачивании", async () => {
+  await offlineBrowser(1440, async page => {
+    await page.goto(route("overview"));
+    const separator = page.getByRole("separator", { name: "Ширина меню" });
+    const sidebar = page.locator(".report-sidebar");
+    const shell = page.locator(".report-shell");
+    const width = () => sidebar.evaluate(element => Math.round(element.getBoundingClientRect().width));
+    async function startDrag() {
+      const handle = await separator.boundingBox();
+      assert.ok(handle);
+      const x = handle.x + handle.width / 2;
+      await page.mouse.move(x, handle.y + 200);
+      await page.mouse.down();
+      return x;
+    }
+    async function expectWidth(expected) {
+      await page.waitForFunction(value => Math.round(document.querySelector(".report-sidebar").getBoundingClientRect().width) === value, expected);
+      assert.equal(await separator.getAttribute("aria-valuenow"), String(expected));
+    }
+
+    await seen(separator);
+    assert.equal(await width(), 288);
+    await startDrag();
+    await page.mouse.move(800, 200, { steps: 6 });
+    await expectWidth(440);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expectWidth(288);
+    assert.equal(await shell.getAttribute("data-resizing"), null);
+
+    const openX = await startDrag();
+    await page.mouse.move(openX - 108, 200, { steps: 6 });
+    await expectWidth(180);
+    assert.equal(await shell.getAttribute("data-sidebar"), "compact");
+    await page.mouse.move(5, 200, { steps: 8 });
+    await expectWidth(88);
+    await page.mouse.up();
+    assert.equal(await shell.getAttribute("data-sidebar"), "compact");
+    assert.ok(await separator.evaluate(element => element === document.activeElement));
+    await page.reload();
+    await expectWidth(88);
+    assert.ok(await nav(page, "Корзины").evaluate(element => element.clientWidth >= 44 && element.clientHeight >= 44));
+    assert.equal(await nav(page, "Корзины").locator(".menu-icon").evaluate(element => element.clientWidth), 22);
+    await nav(page, "Корзины").hover();
+    await nav(page, "Корзины").locator(".menu-tooltip").waitFor();
+    await nav(page, "Корзины").click();
+    await seen(page.getByRole("heading", { name: "Состав последнего чека" }));
+    await expectWidth(88);
+
+    const compactX = await startDrag();
+    await page.mouse.move(compactX + 100, 200, { steps: 6 });
+    await expectWidth(188);
+    await page.mouse.move(compactX + 200, 200, { steps: 8 });
+    await expectWidth(288);
+    await page.mouse.up();
+    await separator.press("ArrowRight");
+    await expectWidth(304);
+    await page.reload();
+    await expectWidth(304);
+
+    await page.setViewportSize({ width: 375, height: 900 });
+    assert.equal(await separator.isVisible(), false);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  });
+});
+
 test("Мобильная вёрстка, крупный текст и переход с клавиатуры", async () => {
   for (const width of [390, 768]) {
     await offlineBrowser(width, async (page) => {
@@ -128,7 +225,7 @@ test("Отсутствующая и повреждённая публикаци�
       await seen(page.getByText(/Не удалось прочитать публикацию/));
       await replaceSnapshot();
       await page.getByRole("button", { name: "Повторить" }).click();
-      await seen(exact(page, `Источник данных · ${active.source}`));
+      await seen(page.getByRole("heading", { name: "Сравнение месяцев", exact: true }));
     });
   } finally { await replaceSnapshot(); }
 });
@@ -170,7 +267,7 @@ async function checkMonthSnapshot() {
   assert.ok(client, "Нет покупателя с деталями");
   await offlineBrowser(1440, async page => {
     await page.goto(route("overview", active.day, client));
-    await seen(exact(page, `Источник данных · ${active.source}`));
+    await seen(page.getByRole("heading", { name: "Уходящие лидеры", exact: true }));
     await assertMonthPanel(page, active);
     if (active.source === "Complete Journey 2.0") {
       await seen(exact(page, "Покупатели считаются по анонимным ID. Один ID может объединять покупки семьи."));
@@ -202,12 +299,13 @@ async function checkMonthSnapshot() {
       await nav(page, "Обзор").click();
       await seen(page.getByRole("heading", { name: "Сравнение месяцев", exact: true }));
     }
-    const select = page.getByRole("combobox", { name: "Сравнение месяцев" });
-    const labels = await select.locator("option").allTextContents();
-    assert.ok(labels.includes(`${monthLabel(active.comparison.baseline_start)} — ${monthLabel(active.comparison.current_start)}`));
+    const pairLabel = (slice) => `${monthLabel(slice.comparison.baseline_start)} — ${monthLabel(slice.comparison.current_start)}`;
+    await page.getByRole("button", { name: pairLabel(active), exact: true }).click();
+    const months = page.getByRole("listbox", { name: "Сравнение месяцев" });
+    assert.equal(await months.getByRole("option", { name: pairLabel(active), exact: true }).getAttribute("aria-selected"), "true");
     const next = activeSlices.find(slice => slice.day !== active.day && slice.comparison && slice.source === active.source);
     assert.ok(next, "Нет второго сравнения");
-    await select.selectOption(next.day);
+    await months.getByRole("option", { name: pairLabel(next), exact: true }).click();
     await page.waitForURL(url => url.searchParams.get("date") === next.day);
     await assertMonthPanel(page, next);
   });
