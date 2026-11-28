@@ -1,9 +1,6 @@
-# The primary slice defaults to the last observed complete trading day.
-# Override as_of and comparison_as_of to ISO dates when certifying another period.
+# Publish every adjacent calendar pair with observations on every date.
+# Optional as_of limits the latest available complete month.
 [analysis]
-comparison_offset_days = 56
-window_days = 56
-rfm_days = 112
 vip_quantile = 0.8
 minimum_baseline_purchases = 2
 frequency_ratio = 0.5

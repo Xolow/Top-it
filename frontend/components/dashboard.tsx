@@ -167,9 +167,9 @@ function MonthComparisonPanel({ comparison: c, isClient, isPerson }: { compariso
   </section>;
 }
 
-export function Dashboard({ data, dates, comparisons, initialSection, selectedId, unavailableClient, detail, published, snapshotError }: {
+export function Dashboard({ data, dates, comparisons, initialSection, selectedId, unavailableClient, detail }: {
   data: DashboardSlice; dates: string[]; comparisons: Record<string, MonthComparison>; initialSection?: string; selectedId?: string; unavailableClient?: string;
-  detail?: Detail; published: boolean; snapshotError?: string;
+  detail?: Detail;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -263,7 +263,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
       <header className="report-header">
         <div className="report-source"><Radio size={15} aria-hidden /><span>Источник данных · {data.source}</span>
           <span className="source-divider" aria-hidden />
-          <span>{published ? "Публикация ClickHouse" : "Локальный срез"}</span>
+          <span>Публикация ClickHouse</span>
           {data.run_id && <span className="run-id" title={data.run_id}>Запуск {data.run_id}</span>}
         </div>
         <label className="report-date"><span>{data.comparison ? "Сравнение месяцев" : "Дата среза"}</span><span className="report-select">
@@ -278,10 +278,6 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
           <h1 ref={heading} tabIndex={-1}>{isPerson && tab.key === "clients" ? "Покупатели" : isClient && tab.key === "clients" ? "Клиенты" : tab.title}</h1>
           <p>{isPerson && tab.key === "overview" ? "Изменения в покупках VIP-покупателей" : isClient && tab.key === "overview" ? "Изменения в покупках VIP-клиентов" : tab.description}</p>
         </div>
-        {snapshotError && <State title="Публикация недоступна" alert>
-          {snapshotError} <button type="button" className="report-link" disabled={pending}
-            onClick={() => startTransition(() => router.refresh())}>Повторить</button>
-        </State>}
         <div className={`report-progress${pending ? " visible" : ""}`} role="status">{pending ? "Обновляем срез…" : ""}</div>
         <div className="report-content" aria-busy={pending}>
           {tab.key === "overview" && <>
@@ -426,9 +422,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
         <footer className="report-footer"><CircleHelp size={16} aria-hidden />
           <div>
             {isPerson && <p>Покупатели считаются по анонимным ID. Один ID может объединять покупки семьи.</p>}
-            <p>Единица анализа — {isPerson ? "анонимный ID покупателя" : isClient ? "клиент" : "домохозяйство"}. {data.currency_basis ?? (data.source_currency === "RUB" ? "Суммы в исходных рублях." : "Суммы пересчитаны в рубли.")}</p>
-            {isClient && data.receipt_amount_source === "purchase_sum" && <p>Итоги взяты из чеков X5, суммы по категориям — из товарных позиций. В источнике категории даны кодами.</p>}
-            {(data.source_kind === "educational" || data.source === "Учебная розница") && <p>Учебный набор розничных покупок. Категории определены по названиям товаров.</p>}
+            <p>Единица анализа — {isPerson ? "анонимный ID покупателя" : isClient ? "клиент" : "домохозяйство"}. {data.source_currency === "RUB" ? "Суммы в исходных рублях." : "Суммы пересчитаны в рубли."}</p>
             {data.exchange_rate && <p>
               Курс на {showDate(data.exchange_rate.as_of)} · 1 доллар США = {fmtRate.format(Number(data.exchange_rate.rate))} ₽.
               {" "}<a href={data.exchange_rate.source}>Банк России</a>

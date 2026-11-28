@@ -15,7 +15,7 @@ def main(argv=None) -> int:
     data = commands.add_parser("prepare", help="Проверить, загрузить и опубликовать данные")
     data.add_argument("--data-dir", type=Path, default=Path("data/raw"))
     data.add_argument("--output-dir", type=Path, default=Path("output"))
-    data.add_argument("--config", type=Path, default=Path("analysis.toml"))
+    data.add_argument("--config", type=Path, help="Переопределить параметры расчёта")
     data.add_argument("--fixture", type=Path, help="Явно опубликовать тестовый набор JSON")
     data.add_argument("--offline", action="store_true", help="Использовать только локальные исходники")
     report = commands.add_parser("report", help="Экспортировать Excel и PDF")
@@ -28,10 +28,17 @@ def main(argv=None) -> int:
     try:
         with connect(reader=args.command == "verify") as client:
             if args.command == "prepare":
-                prepare(client, args.data_dir, args.output_dir, args.config, args.fixture, args.offline)
+                config = args.config or Path("analysis/monthly.toml")
+                prepare(client, args.data_dir, args.output_dir, config, args.fixture, args.offline)
             elif args.command == "report":
                 from .export import build_reports
+                from .presentation import RUBLE_DISPLAY, convert_money
                 summary = build_reports(client, as_of=args.as_of, output_dir=args.output_dir)
+                summary["currency"] = "RUB"
+                currency = summary["source_currency"]
+                summary["exchange_rate"] = RUBLE_DISPLAY if currency == "USD" else None
+                summary["segments"] = [convert_money(segment, "monetary", "average_check", "baseline_spend", currency=currency)
+                                       for segment in summary["segments"]]
                 print(json.dumps(summary, default=str, ensure_ascii=False))
             elif args.command == "verify":
                 from .verification import verify_views

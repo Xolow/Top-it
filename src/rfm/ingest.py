@@ -13,7 +13,7 @@ TRANSACTION_COLUMNS = (
 )
 INSERT_COLUMNS = (
     "run_id", "source_row", "household_id", "basket_id", "purchase_day",
-    "store_id", "product_id", "quantity", "sales_value",
+    "store_id", "product_id", "quantity", "sales_value", "purchase_datetime",
 )
 ID_COLUMNS = ("household_id", "basket_id", "store_id", "product_id")
 UNKNOWN_CATEGORY = "Неизвестно"
@@ -60,10 +60,13 @@ def validate(transactions: pd.DataFrame, products: pd.DataFrame) -> ValidatedDat
     if not valid_products.all() or product_ids.duplicated().any():
         raise ValueError("Справочник products содержит пустой, недопустимый или повторный product_id")
     categories = products["product_category"].astype("string").str.strip()
-    catalog = pd.DataFrame({"product_id": product_ids, "category": categories.mask(categories == "").fillna(UNKNOWN_CATEGORY)})
+    names = products.get("product_name", pd.Series("", index=products.index)).astype("string").str.strip().fillna("")
+    catalog = pd.DataFrame({"product_id": product_ids, "category": categories.mask(categories == "").fillna(UNKNOWN_CATEGORY),
+                            "product_name": names})
 
     reasons = pd.Series("", index=transactions.index, dtype="object")
-    lines = pd.DataFrame({"source_row": np.arange(1, len(transactions) + 1, dtype="int64")})
+    source_rows = transactions.get("source_row", np.arange(1, len(transactions) + 1, dtype="int64"))
+    lines = pd.DataFrame({"source_row": source_rows})
 
     def reject(mask: pd.Series, reason: str) -> None:
         reasons.loc[mask & reasons.eq("")] = reason
@@ -78,11 +81,20 @@ def validate(transactions: pd.DataFrame, products: pd.DataFrame) -> ValidatedDat
     reject(~valid_money, "invalid_sales_value")
     # rdata converts POSIXct timestamps to pandas. Keep the calendar date in
     # the source timestamp's own timezone instead of converting between zones.
-    timestamps = pd.to_datetime(transactions["transaction_timestamp"], errors="coerce")
+    timestamps = pd.to_datetime(transactions["transaction_timestamp"], errors="coerce", format="mixed")
     days = timestamps.dt.normalize()
     if days.dt.tz is not None:
         days = days.dt.tz_localize(None)
     lines["purchase_day"] = days
+    # Preserve the source wall clock, without inventing a time for date-only inputs.
+    local_times = timestamps.dt.tz_localize(None) if timestamps.dt.tz is not None else timestamps
+    raw_times = transactions["transaction_timestamp"]
+    supplied_time = (pd.Series(True, index=raw_times.index) if pd.api.types.is_datetime64_any_dtype(raw_times)
+                     else ~raw_times.astype("string").str.fullmatch(r"\s*\d{4}-\d{2}-\d{2}\s*", na=False))
+    exact_seconds = local_times.dt.microsecond.eq(0) & local_times.dt.nanosecond.eq(0)
+    lines["purchase_datetime"] = local_times.dt.strftime("%Y-%m-%d %H:%M:%S").where(
+        supplied_time & exact_seconds & local_times.notna(), None
+    )
     reject(days.isna() | ~days.between("1970-01-01", "2149-06-06"), "invalid_purchase_day")
 
     # A valid basket ID with a bad line may otherwise produce a partial check.
@@ -97,7 +109,7 @@ def validate(transactions: pd.DataFrame, products: pd.DataFrame) -> ValidatedDat
     if accepted.empty:
         raise ValueError("После проверки не осталось ни одной товарной позиции")
     known_category_ids = catalog.loc[catalog["category"].ne(UNKNOWN_CATEGORY), "product_id"]
-    duplicate_extras = transactions.loc[accepted.index].duplicated(keep="first")
+    duplicate_extras = transactions.loc[accepted.index, list(TRANSACTION_COLUMNS)].duplicated(keep="first")
     positive_lines = accepted["cents"].gt(0) & accepted.quantity.gt(0)
     quality = {
         "input_rows": len(transactions),
@@ -127,15 +139,15 @@ def validate(transactions: pd.DataFrame, products: pd.DataFrame) -> ValidatedDat
 
 
 def insert_batches(client, run_id: str, validated: ValidatedData, batch_size: int = 75_000) -> None:
-    product_rows = [(run_id, product_id, category) for product_id, category in validated.products.itertuples(index=False, name=None)]
-    client.insert("raw_products", product_rows, column_names=["run_id", "product_id", "category"])
+    product_rows = [(run_id, *row) for row in validated.products.itertuples(index=False, name=None)]
+    client.insert("raw_products", product_rows, column_names=["run_id", "product_id", "category", "product_name"])
     positions = validated.lines[
-        ["source_row", "household_id", "basket_id", "purchase_day", "store_id", "product_id", "quantity", "cents"]
+        ["source_row", "household_id", "basket_id", "purchase_day", "store_id", "product_id", "quantity", "cents", "purchase_datetime"]
     ].itertuples(index=False, name=None)
     while batch := list(islice(positions, batch_size)):
         client.insert(
             "raw_sale_lines",
-            [(run_id, row, household, basket, day.date(), store, product, quantity, money(cents))
-             for row, household, basket, day, store, product, quantity, cents in batch],
+            [(run_id, row, household, basket, day.date(), store, product, quantity, money(cents), timestamp)
+             for row, household, basket, day, store, product, quantity, cents, timestamp in batch],
             column_names=list(INSERT_COLUMNS),
         )

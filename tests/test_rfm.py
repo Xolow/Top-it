@@ -74,8 +74,9 @@ def calculated():
     basket(5, 52, 21, (2, 1, 0))
     basket(6, 60, 21, (2, 1, "1.00"))
     basket(6, 61, 21, (2, 1, "1.01"))
-    client.insert("raw_sale_lines", rows)
-    client.insert("raw_products", [(run_id, 1, "Молоко"), (run_id, 2, "Овощи")])
+    client.insert("raw_sale_lines", rows, column_names=["run_id", "source_row", "household_id", "basket_id", "purchase_day", "store_id", "product_id", "quantity", "sales_value"])
+    client.insert("raw_products", [(run_id, 1, "Молоко"), (run_id, 2, "Овощи")],
+                  column_names=["run_id", "product_id", "category"])
     actions = yaml.safe_load((ROOT / "analysis" / "retention_actions.yaml").read_text())
     columns = ["action_key", "target_group", "evidence_key", "intervention", "success_metric", "measurement"]
     client.insert("run_actions", [(run_id, *(action[col] for col in columns)) for action in actions])

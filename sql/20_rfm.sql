@@ -1,9 +1,9 @@
 INSERT INTO calc_household_rfm
 WITH
     addDays({as_of:Date}, 1) AS cutoff,
-    subtractDays(cutoff, {rfm_days:UInt16}) AS history_start,
-    subtractDays(cutoff, 2 * {window_days:UInt16}) AS baseline_start,
-    subtractDays(cutoff, {window_days:UInt16}) AS current_start,
+    if({calendar_months:UInt8}, toDate(subtractMonths(toStartOfMonth(cutoff), 2)), subtractDays(cutoff, 2 * {window_days:UInt16})) AS baseline_start,
+    if({calendar_months:UInt8}, toDate(subtractMonths(toStartOfMonth(cutoff), 1)), subtractDays(cutoff, {window_days:UInt16})) AS current_start,
+    if({calendar_months:UInt8}, baseline_start, subtractDays(cutoff, {rfm_days:UInt16})) AS history_start,
     spend AS (
         SELECT
             household_id,
@@ -38,7 +38,12 @@ WITH
     signals AS (
         SELECT *,
             baseline_frequency >= {minimum_baseline_purchases:UInt16}
-                AND current_frequency <= baseline_frequency * {frequency_ratio:Float64} AS risk_frequency,
+                AND if(
+                    {calendar_months:UInt8},
+                    current_frequency * dateDiff('day', baseline_start, current_start)
+                        <= baseline_frequency * dateDiff('day', current_start, cutoff) * {frequency_ratio:Float64},
+                    current_frequency <= baseline_frequency * {frequency_ratio:Float64}
+                ) AS risk_frequency,
             ifNull(recency_days > typical_interval_days * {pause_multiplier:Float64}, false) AS risk_pause,
             baseline_frequency < {minimum_baseline_purchases:UInt16} OR isNull(typical_interval_days)
                 AS insufficient_history

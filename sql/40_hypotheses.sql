@@ -46,7 +46,8 @@ WITH
                  > typical_interval_days * {pause_multiplier:Float64}, false) AS followed_by_long_pause
             FROM calc_household_visits
             WHERE run_id = {run_id:String} AND as_of = {as_of:Date} AND purchase_rank <= 2
-                AND purchase_day >= subtractDays(addDays({as_of:Date}, 1), {window_days:UInt16})
+                AND purchase_day >= (SELECT any(current_start) FROM calc_household_rfm
+                    WHERE run_id = {run_id:String} AND as_of = {as_of:Date})
                 AND isNotNull(typical_interval_days)
         ) AS v ON s.household_id = v.household_id AND s.purchase_rank = v.purchase_rank
         GROUP BY v.household_id

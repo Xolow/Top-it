@@ -71,3 +71,38 @@ def test_posixct_uses_trading_time_zone_for_midnight():
     utc_midnight = pd.Timestamp("2018-01-01T04:01:20Z")
     timestamp = _posixct([utc_midnight.timestamp()], {"tzone": ["America/New_York"]})[0]
     assert timestamp.isoformat() == "2017-12-31T23:01:20-05:00"
+
+
+def test_source_wall_clock_and_nullable_date_only():
+    data = sales().iloc[:2].copy()
+    data['basket_id'] = [10, 11]
+    data['transaction_timestamp'] = pd.Series(['2017-02-01 12:45:00', '2017-02-02'])
+    # Date-only input must not acquire a fabricated midnight time.
+    result = validate(data, products())
+    assert result.lines.purchase_datetime.tolist() == ['2017-02-01 12:45:00', None]
+    assert result.lines.purchase_day.dt.strftime('%Y-%m-%d').tolist() == ['2017-02-01', '2017-02-02']
+
+
+def test_source_timezone_wall_clock_and_inserted_datetime():
+    from rfm.ingest import insert_batches
+    data = sales().iloc[:1].copy()
+    data['transaction_timestamp'] = pd.to_datetime(['2017-07-01 23:45:00']).tz_localize('America/New_York')
+    result = validate(data, products())
+    assert result.lines.purchase_datetime.tolist() == ['2017-07-01 23:45:00']
+    class Client:
+        def __init__(self): self.tables = {}
+        def insert(self, table, rows, column_names): self.tables[table] = (rows, column_names)
+    client = Client()
+    insert_batches(client, 'run', result)
+    rows, columns = client.tables['raw_sale_lines']
+    assert rows[0][columns.index('purchase_datetime')] == '2017-07-01 23:45:00'
+
+
+def test_complete_journey_product_type_is_available_as_name(monkeypatch, tmp_path):
+    import rfm.source as source
+    monkeypatch.setattr(source, 'FULL_TRANSACTIONS', 1)
+    monkeypatch.setattr(source.rdata, 'read_rds', lambda *a, **k: pd.DataFrame({'x': [1]}))
+    monkeypatch.setattr(source.rdata, 'read_rda', lambda *a, **k: {'products': pd.DataFrame({'product_id': [100], 'product_type': ['MILK'], 'product_category': ['DAIRY']})})
+    _, catalog = source.read_source(tmp_path)
+    assert catalog.loc[0, 'product_name'] == 'MILK'
+    assert catalog.loc[0, 'product_category'] == 'DAIRY'

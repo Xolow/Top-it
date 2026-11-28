@@ -10,6 +10,5 @@ RUN pip install --no-cache-dir '.[test]'
 COPY src/ src/
 COPY sql/ sql/
 COPY tests/ tests/
-COPY analysis.toml ./
 COPY analysis/ analysis/
 CMD ["python", "-m", "rfm", "ping"]

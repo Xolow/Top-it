@@ -35,8 +35,8 @@ def checksum(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _download(path: Path, expected: str) -> None:
-    url = f"{SOURCE_BASE}/{path.name}"
+def _download(path: Path, expected: str, base: str = SOURCE_BASE) -> None:
+    url = f"{base}/{path.name}"
     fd, temp_path = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     temp = Path(temp_path)
     try:
@@ -83,6 +83,8 @@ def read_source(data_dir: Path, fixture: Path | None = None) -> tuple[pd.DataFra
         return pd.DataFrame(data["transactions"]), pd.DataFrame(data["products"])
     transactions = rdata.read_rds(data_dir / "transactions.rds", constructor_dict=CONSTRUCTORS)
     products = rdata.read_rda(data_dir / "products.rda", constructor_dict=CONSTRUCTORS)["products"]
+    if "product_type" in products.columns:
+        products["product_name"] = products["product_type"]
     if len(transactions) != FULL_TRANSACTIONS:
         raise ValueError(f"Ожидалось {FULL_TRANSACTIONS:,} исходных позиций, получено {len(transactions):,}")
     return transactions, products

@@ -119,13 +119,9 @@ export type MonthComparison = {
 export type Slice = {
   day: string;
   source: string;
-  currency?: "RUB" | "USD";
+  currency: "RUB";
   source_currency?: "RUB" | "USD";
   analysis_unit?: "client" | "household";
-  currency_basis?: string | null;
-  receipt_amount_source?: string | null;
-  category_field?: string | null;
-  source_kind?: string | null;
   exchange_rate?: ExchangeRate | null;
   run_id?: string;
   comparison?: MonthComparison | null;

@@ -19,7 +19,7 @@ from .ingest import insert_batches, validate
 from .source import describe_source, read_source
 
 SQL_PATH = Path("sql")
-CONFIG_PATH = Path("analysis.toml")
+CONFIG_PATH = Path("analysis/monthly.toml")
 ACTIONS_PATH = Path("analysis/retention_actions.yaml")
 METHOD_VERSION = "rfm-v1"
 MATERIALIZATION = ("10_receipts.sql", "20_rfm.sql", "30_baskets.sql", "40_hypotheses.sql")
@@ -47,6 +47,7 @@ def connect(reader: bool = False):
 
 def _execute_sql(client, filename: str, params: dict | None = None) -> None:
     # Repository SQL files contain plain SQL statements delimited by semicolons.
+    params = {"calendar_months": 0, **(params or {})}
     script = re.sub(r"(?m)^\s*--[^\n]*", "", (SQL_PATH / filename).read_text(encoding="utf-8"))
     for number, statement in enumerate(script.split(";"), 1):
         statement = statement.strip()
@@ -60,6 +61,10 @@ def _execute_sql(client, filename: str, params: dict | None = None) -> None:
 
 def _settings(config: Path) -> dict:
     result = tomllib.loads(config.read_text(encoding="utf-8"))["analysis"]
+    if {"calendar_months", "window_days", "rfm_days", "comparison_offset_days", "comparison_as_of"} & result.keys():
+        raise ValueError(f"{config}: параметры скользящих окон больше не поддерживаются")
+    # Short synthetic fixtures retain their historical day-based calculation.
+    result.update(calendar_months=True, window_days=56, rfm_days=112, comparison_offset_days=56)
     for key in (
         "window_days", "rfm_days", "comparison_offset_days", "minimum_baseline_purchases",
         "minimum_prior_days", "basket_history", "category_repeat", "minimum_stock_up_history",
@@ -84,8 +89,13 @@ def _settings(config: Path) -> dict:
     return result
 
 
-def _actions(path: Path) -> list[tuple]:
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+def _actions(path: Path, client_unit: bool = False) -> list[tuple]:
+    text = path.read_text(encoding="utf-8")
+    if client_unit:
+        text = text.replace("подходящие домохозяйства", "подходящих клиентов")
+        text = text.replace("распределённое домохозяйство", "распределённого клиента")
+        text = text.replace("домохозяйств", "клиентов")
+    document = yaml.safe_load(text)
     actions = document["actions"] if isinstance(document, dict) else document
     values = [tuple(action[key] for key in ACTION_FIELDS) for action in actions]
     if (
@@ -112,7 +122,49 @@ def _one(client, query: str, **params) -> tuple:
     return client.query(query, parameters=params).first_row
 
 
-def _slices(validated, settings: dict, fixture: bool) -> list[date]:
+def _next_month(day: date) -> date:
+    return date(day.year + (day.month == 12), day.month % 12 + 1, 1)
+
+
+def _month_windows(validated, settings: dict) -> list[date]:
+    start = date.fromisoformat(validated.quality["coverage_start"])
+    end = min(date.fromisoformat(validated.quality["coverage_end"]),
+              date.fromisoformat(str(settings.get("as_of", validated.quality["coverage_end"]))))
+    observed = set(validated.lines.purchase_day.dt.date)
+    # A day without transactions is unknown, not evidence of a complete zero-sales day.
+    month = date(start.year, start.month, 1)
+    if month < start:
+        month = _next_month(month)
+    complete = []
+    excluded = {}
+    while _next_month(month) - timedelta(days=1) <= end:
+        cutoff = _next_month(month)
+        missing = [month + timedelta(days=i) for i in range((cutoff - month).days)
+                   if month + timedelta(days=i) not in observed]
+        if missing:
+            excluded[month.isoformat()] = [day.isoformat() for day in missing]
+        else:
+            complete.append(month)
+        month = cutoff
+    available = set(complete)
+    windows = {}
+    for current in complete:
+        baseline = date(current.year - (current.month == 1), (current.month - 2) % 12 + 1, 1)
+        if baseline in available:
+            cutoff = _next_month(current)
+            day = cutoff - timedelta(days=1)
+            windows[day.isoformat()] = {"baseline_start": baseline.isoformat(),
+                                        "current_start": current.isoformat(), "cutoff": cutoff.isoformat()}
+    if not windows:
+        raise ValueError("Нет двух соседних полных календарных месяцев с наблюдениями за каждый день")
+    validated.quality["calendar_excluded_months"] = excluded
+    validated.quality["windows"] = windows
+    return [date.fromisoformat(day) for day in windows]
+
+
+def _slices(validated, settings: dict, fixture: bool, documented_gaps: set[date]) -> list[date]:
+    if settings.get("calendar_months", False) and not fixture:
+        return _month_windows(validated, settings)
     start = date.fromisoformat(validated.quality["coverage_start"])
     end = date.fromisoformat(validated.quality["coverage_end"])
     main = date.fromisoformat(str(settings.get("as_of", end)))
@@ -124,8 +176,6 @@ def _slices(validated, settings: dict, fixture: bool) -> list[date]:
     if (earlier - start).days + 1 < settings["rfm_days"]:
         raise ValueError("Для раннего среза недостаточно истории для выбранного горизонта")
     purchases_by_day = set(validated.lines.purchase_day.dt.date)
-    # The pinned published input has no observations on this calendar day.
-    documented_gaps = {date(2017, 12, 25)}
     validated.quality["unobserved_days"] = sorted(str(day) for day in documented_gaps - purchases_by_day)
     covered_days = purchases_by_day | documented_gaps
     for as_of in (earlier, main):
@@ -165,7 +215,8 @@ def _check_run(client, run: str, slices: list[date], quality: dict) -> None:
         "countIf(is_purchase = 1), sumIf(sales_value, is_purchase = 1) FROM calc_receipts WHERE run_id = {run:String}",
         run=run,
     )
-    if not receipts or receipts != baskets or receipt_rows != rows or receipt_total != financial_total:
+    expected_receipt_total = financial_total
+    if not receipts or receipts != baskets or receipt_rows != rows or receipt_total != expected_receipt_total:
         raise ValueError("Позиции и чеки не сошлись по строкам, ключам или сумме")
     quality.update(receipts=receipts, purchase_receipts=purchases, non_purchase_receipts=receipts - purchases,
                    financial_sales=str(receipt_total), purchase_sales=str(purchase_total),
@@ -219,7 +270,7 @@ def _prepare_locked(client, data_dir: Path, output_dir: Path,
                     config: Path, fixture: Path | None, offline: bool) -> dict:
     source = describe_source(data_dir, fixture, offline)
     settings = _settings(config)
-    actions = _actions(ACTIONS_PATH)
+    actions = _actions(ACTIONS_PATH, client_unit=source.get("analysis_unit") == "client")
     run_id = _run_key(source, settings, actions)
     _execute_sql(client, "00_schema.sql")
     client.command(
@@ -244,9 +295,12 @@ def _prepare_locked(client, data_dir: Path, output_dir: Path,
 
     _reset_failed_attempt(client, run_id)
     print("Проверка транзакций и справочника", flush=True)
-    data = validate(*read_source(data_dir, fixture))
-    slices = _slices(data, settings, fixture is not None)
-    quality = {**source, **data.quality, "run_id": run_id, "method_version": METHOD_VERSION,
+    transactions, products = read_source(data_dir, fixture)
+    source_audit = {}
+    documented_gaps = {date(2017, 12, 25)}
+    data = validate(transactions, products)
+    slices = _slices(data, settings, fixture is not None, documented_gaps)
+    quality = {**source, **source_audit, **data.quality, "run_id": run_id, "method_version": METHOD_VERSION,
                "slices": [day.isoformat() for day in slices], "primary_as_of": slices[-1].isoformat(),
                "parameters": settings}
     print(f"Загрузка {data.quality['accepted_rows']:,} товарных позиций", flush=True)
@@ -259,7 +313,7 @@ def _prepare_locked(client, data_dir: Path, output_dir: Path,
     for as_of in slices:
         print(f"Расчёт среза {as_of}", flush=True)
         for filename in MATERIALIZATION[1:]:
-            _execute_sql(client, filename, {**settings, "run_id": run_id, "as_of": as_of})
+            _execute_sql(client, filename, {**settings, "calendar_months": int(bool(settings.get("calendar_months")) and fixture is None), "run_id": run_id, "as_of": as_of})
     _check_run(client, run_id, slices, quality)
     _publish(client, run_id, quality)
     _write_quality(client, output_dir, run_id, quality)

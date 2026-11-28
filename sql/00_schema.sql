@@ -10,11 +10,15 @@ CREATE TABLE IF NOT EXISTS raw_sale_lines (
     sales_value Decimal(18, 2)
 ) ENGINE = MergeTree ORDER BY (run_id, basket_id, source_row);
 
+ALTER TABLE raw_sale_lines ADD COLUMN IF NOT EXISTS purchase_datetime Nullable(String) DEFAULT NULL;
+
 CREATE TABLE IF NOT EXISTS raw_products (
     run_id String,
     product_id UInt64,
     category LowCardinality(String)
 ) ENGINE = MergeTree ORDER BY (run_id, product_id);
+
+ALTER TABLE raw_products ADD COLUMN IF NOT EXISTS product_name String DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS publications (
     run_id String,
@@ -44,6 +48,8 @@ CREATE TABLE IF NOT EXISTS calc_sale_lines (
     sales_value Decimal(18, 2),
     category LowCardinality(String)
 ) ENGINE = MergeTree ORDER BY (run_id, basket_id, source_row);
+
+ALTER TABLE calc_sale_lines ADD COLUMN IF NOT EXISTS purchase_datetime Nullable(String) DEFAULT NULL;
 
 CREATE TABLE IF NOT EXISTS calc_receipts (
     run_id String,
