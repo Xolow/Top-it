@@ -4,7 +4,7 @@ ETL = $(COMPOSE) run --rm -T etl python -m rfm
 SLICE = $(if $(AS_OF),--as-of $(AS_OF),)
 LOAD = $(if $(OFFLINE),--offline,) $(if $(FIXTURE),--fixture $(FIXTURE),)
 
-.PHONY: setup up data report test verify demo
+.PHONY: setup up data report web-data test verify demo
 
 setup:
 	@$(PYTHON) scripts/setup.py
@@ -19,6 +19,9 @@ data:
 
 report:
 	$(ETL) report $(SLICE)
+
+web-data:
+	$(ETL) python -m rfm.web_export
 
 test:
 	$(COMPOSE) run --rm -T -e CLICKHOUSE_TEST_DATABASE=rfm_test etl python -m pytest -q -p no:cacheprovider
