@@ -491,10 +491,19 @@ function LastBasket({ detail }: { detail: Detail }) {
     </dl>}
     {!!lines.length && <details className="basket-lines">
       <summary>Товарные строки · {fmt.format(lines.length)}</summary>
-      <ul className="visit-list">{lines.map(line => <li key={line.source_row}>
-        <div><strong>{line.product_name?.trim() || line.category}</strong><span>{line.product_name?.trim() ? `${line.category} · ` : line.product_id ? `Товар №${line.product_id} · ` : ""}Количество {quantity(line.quantity)}</span></div>
-        <div><strong>{money(line.sales_value)}</strong></div>
-      </li>)}</ul>
+      {lines.some(line => line.unit_price != null) && <p className="report-hint">Цена за единицу рассчитана как сумма строки, делённая на количество.</p>}
+      <ScrollableTable label="Товарные строки чека">
+        <table className="client-table basket-line-table" aria-label="Товарные строки чека">
+          <thead><tr>{["id_строки", "номер_чека", "дата_время", "точка_питания", "блюдо", "категория", "количество", "цена_за_единицу", "сумма_строки"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+          <tbody>{lines.map(line => <tr key={line.source_row}>
+            <td>{line.source_row}</td><td>{line.basket_id ?? totals?.basket_id ?? "—"}</td>
+            <td>{line.purchase_datetime || totals?.purchase_day || "—"}</td>
+            <td>{line.store_id != null && line.store_id !== "" ? `Магазин №${line.store_id}` : "—"}</td>
+            <td>{line.product_name?.trim() || line.category}{!line.product_name?.trim() && line.product_id && <small className="basket-product-id">Товар №{line.product_id}</small>}</td>
+            <td>{line.category}</td><td>{quantity(line.quantity)}</td><td>{money(line.unit_price)}</td><td>{money(line.sales_value)}</td>
+          </tr>)}</tbody>
+        </table>
+      </ScrollableTable>
     </details>}
   </section>;
 }

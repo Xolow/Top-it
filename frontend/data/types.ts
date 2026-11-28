@@ -43,6 +43,10 @@ export type BasketTotals = {
 export type BasketLine = {
   product_id?: string;
   product_name?: string | null;
+  basket_id?: string;
+  purchase_datetime?: string | null;
+  store_id?: string;
+  unit_price?: number | null;
   category: string;
   quantity: number;
   sales_value: number;

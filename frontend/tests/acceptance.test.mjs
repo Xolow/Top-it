@@ -143,7 +143,7 @@ test("Два среза: RFM, сегменты, карточка, корзина
     assert.ok(categories.every(category => /[а-яё]/i.test(category)));
     assert.doesNotMatch(await page.locator("#report-main").innerText(), /\bUSD\b|CHARCOAL AND LIGHTER FLUID/);
     await page.getByText("Товарные строки · 34", { exact: true }).click();
-    assert.equal(await page.locator(".basket-lines li").count(), 34);
+    assert.equal(await page.locator(".basket-lines tbody tr").count(), 34);
 
     await nav(page, "Удержание").click();
     await seen(page.getByRole("heading", { name: "Гипотезы об изменении покупок" }));
@@ -244,7 +244,7 @@ test("Исходные рубли и клиенты: отдельные даты
   const person = { ...legacy.people.find(p => p.id === "387"), id: "native-1", total: 1234.56 };
   const detail = structuredClone(legacy.details["387"]);
   detail.visits[0].value = 1234.56;
-  detail.lines = [{ product_id: "technical-hash", product_name: "Молоко", category: "Молочные продукты", quantity: 2, sales_value: 123.45, source_row: 1 }];
+  detail.lines = [{ product_id: "technical-hash", product_name: "Молоко", category: "Молочные продукты", basket_id: "123", purchase_datetime: "2025-02-01 12:34:56", store_id: "7", quantity: 2, unit_price: 61.73, sales_value: 123.45, source_row: 1 }];
   const native = { ...legacy, day: "2025-12-31", source: "Учебная розница", source_kind: "educational", category_field: "group_name", receipt_amount_source: "paid_items", currency: "RUB",
     source_currency: "RUB", analysis_unit: "client", exchange_rate: null,
     people: [person], details: { "native-1": detail }, segments: [], actions: [], evidence: {} };
@@ -263,9 +263,12 @@ test("Исходные рубли и клиенты: отдельные даты
       assert.match(normalized(await page.locator(".rfm-metrics").first().innerText()), /1 234,56 ₽/);
       await nav(page, "Корзины").click();
       await page.locator(".basket-lines summary").click();
-      const line = page.locator(".basket-lines li").first();
+      const line = page.locator(".basket-lines tbody tr").first();
       await seen(line.getByText("Молоко", { exact: true }));
-      assert.match(await line.innerText(), /Молочные продукты.*Количество 2/);
+      assert.deepEqual((await line.locator("td").allTextContents()).map(normalized), ["1", "123", "2025-02-01 12:34:56", "Магазин №7", "Молоко", "Молочные продукты", "2", "61,73 ₽", "123,45 ₽"]);
+      const headers = await page.getByRole("table", { name: "Товарные строки чека" }).getByRole("columnheader").allTextContents();
+      assert.deepEqual(headers, ["id_строки", "номер_чека", "дата_время", "точка_питания", "блюдо", "категория", "количество", "цена_за_единицу", "сумма_строки"]);
+      await seen(page.getByText(/Цена за единицу рассчитана/));
       assert.doesNotMatch(await line.innerText(), /technical-hash|Товар №/);
       await seen(page.getByText(/Учебный набор розничных покупок/));
       assert.doesNotMatch(await page.locator(".report-footer").innerText(), /X5/);
@@ -276,6 +279,15 @@ test("Исходные рубли и клиенты: отдельные даты
       await page.goto(route("clients", december, "387"));
       await seen(exact(page, "Клиент #387 отсутствует среди VIP этого среза"));
       assert.equal(await page.getByLabel("Дата среза").inputValue(), "2025-12-31");
+    });
+    await offlineBrowser(390, async page => {
+      await page.goto(route("baskets", "2025-12-31", "native-1"));
+      await page.locator(".basket-lines summary").click();
+      const area = page.getByRole("region", { name: "Товарные строки чека" });
+      assert.ok(await area.evaluate(el => el.scrollWidth > el.clientWidth));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1));
+      await area.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+      assert.ok(await area.evaluate(el => el.scrollLeft > 0));
     });
   } finally {
     await replaceSnapshot();
@@ -331,13 +343,13 @@ async function checkNativeSnapshot() {
     assert.ok(normalized(await page.locator(".basket-totals").innerText()).includes(formatMoney(detail.totals.last_sales)));
     if (active.receipt_amount_source === "purchase_sum") await seen(page.getByText(/Итоги взяты из чеков X5, суммы по категориям — из товарных позиций/));
     await page.locator(".basket-lines summary").click();
-    assert.equal(await page.locator(".basket-lines li").count(), detail.lines.length);
+    assert.equal(await page.locator(".basket-lines tbody tr").count(), detail.lines.length);
     for (const [index, line] of detail.lines.entries()) {
-      const rendered = page.locator(".basket-lines li").nth(index);
+      const rendered = page.locator(".basket-lines tbody tr").nth(index);
       const text = normalized(await rendered.innerText());
       assert.ok(text.includes(formatMoney(line.sales_value)), `Сумма товарной строки ${index + 1}`);
       if (active.source_kind === "educational") {
-        assert.equal(await rendered.locator("strong").first().innerText(), line.product_name.trim());
+        assert.equal(await rendered.locator("td").nth(4).innerText(), line.product_name.trim());
         assert.equal(normalized(await rendered.locator("span").innerText()), normalized(`${line.category} · Количество ${quantityFormatter.format(line.quantity)}`));
         assert.doesNotMatch(text, /Товар №/);
       }
@@ -417,6 +429,21 @@ async function checkMonthSnapshot() {
       await seen(page.getByRole("table", { name: "Таблица RFM покупателей" }));
       await nav(page, "Корзины").click();
       await seen(page.getByLabel("Человек", { exact: true }));
+      const detail = active.details[client];
+      if (detail.lines?.length) {
+        await page.locator(".basket-lines summary").click();
+        const first = detail.lines[0];
+        const cells = (await page.locator(".basket-lines tbody tr").first().locator("td").allTextContents()).map(normalized);
+        assert.equal(cells[0], String(first.source_row));
+        assert.equal(cells[1], first.basket_id ?? detail.totals?.basket_id ?? "—");
+        assert.equal(cells[2], first.purchase_datetime || detail.totals?.purchase_day || "—");
+        assert.equal(cells[3], first.store_id ? `Магазин №${first.store_id}` : "—");
+        assert.ok(cells[4].startsWith(first.product_name?.trim() || first.category));
+        assert.equal(cells[5], first.category);
+        assert.equal(cells[6], normalized(new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(first.quantity)));
+        assert.equal(cells[7], formatRub(first.unit_price));
+        assert.equal(cells[8], formatRub(first.sales_value));
+      }
       await nav(page, "Удержание").click();
       assert.doesNotMatch(await page.locator("#report-main").innerText(), /домохозяйств/i);
       await nav(page, "Обзор").click();

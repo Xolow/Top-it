@@ -189,8 +189,11 @@
 .basket-signals:empty { display: none; }
 .basket-signals span { border-radius: .35rem; padding: .21rem .35rem; color: var(--report-accent-text); background: var(--report-accent-soft); font-size: .69rem; }
 .basket-totals { grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr)); }
+.basket-lines { min-width: 0; max-width: 100%; }
 .basket-lines summary { color: var(--report-accent-text); font-weight: 700; font-size: .84rem; cursor: pointer; }
-.basket-lines ul { margin-top: .8rem; }
+.basket-lines .client-table-wrap { margin-top: .8rem; }
+.basket-line-table th, .basket-line-table td { white-space: nowrap; }
+.basket-product-id { display: block; color: var(--report-muted); }
 
 .hypothesis-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem; }
 .hypothesis-grid article { padding: .85rem; border: 1px solid var(--report-border); border-radius: .75rem; background: var(--report-tint); }
