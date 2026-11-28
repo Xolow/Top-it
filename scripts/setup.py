@@ -16,10 +16,6 @@ def main() -> None:
     env = Path(".env")
     original = env.read_text(encoding="utf-8") if env.exists() else Path(".env.example").read_text(encoding="utf-8")
     defaults = {
-        "SUPERSET_PORT": "8088",
-        "SUPERSET_ADMIN_USERNAME": "admin",
-        "SUPERSET_ADMIN_PASSWORD": secrets.token_urlsafe(24),
-        "SUPERSET_SECRET_KEY": secrets.token_urlsafe(48),
         "CLICKHOUSE_OWNER_PASSWORD": secrets.token_urlsafe(24),
         "CLICKHOUSE_LOADER_PASSWORD": secrets.token_urlsafe(24),
         "CLICKHOUSE_READER_PASSWORD": secrets.token_urlsafe(24),
@@ -41,7 +37,7 @@ def main() -> None:
         temp.replace(env)
     Path("data/raw").mkdir(parents=True, exist_ok=True)
     Path("output").mkdir(exist_ok=True)
-    print("Локальная конфигурация готова. Параметры входа находятся в .env.")
+    print("Локальная конфигурация готова. Параметры ClickHouse находятся в .env.")
 
 
 if __name__ == "__main__":
