@@ -1,13 +1,10 @@
-/** Shared contracts for the six retail readings. Money is integer kopecks until display. */
-
-export const UNKNOWN_CATEGORY = "Неизвестная категория";
+/** Shared contracts for the retail reports. Money is integer kopecks until display. */
 
 const AVAILABILITY = [
   "data",
   "no_observations",
   "small_sample",
   "incomplete_coverage",
-  "needs_metadata",
   "publication_unavailable",
 ] as const;
 
@@ -18,7 +15,6 @@ export const availabilityLabel: Record<Availability, string> = {
   no_observations: "Нет подходящих наблюдений",
   small_sample: "Малая выборка",
   incomplete_coverage: "Неполное покрытие",
-  needs_metadata: "Требуются метаданные",
   publication_unavailable: "Публикация временно недоступна",
 };
 
@@ -48,15 +44,6 @@ export type Metric = {
   explanation: string;
 };
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-export function isDay(value: string) {
-  if (!DAY.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
-}
-
 /** purchase_day is already the source wall-clock date. Weekday is taken in UTC so the calendar date does not shift. */
 export function weekdayIndex(day: string) {
   return new Date(`${day}T00:00:00Z`).getUTCDay();
@@ -82,13 +69,6 @@ export function eachDay(start: string, end: string) {
 
 export function weekStart(day: string) {
   return addDays(day, -((weekdayIndex(day) + 6) % 7));
-}
-
-/** Half-open months: P0 is [baseline, current), P1 is [current, cutoff). */
-export function periodOf(day: string, bounds: Bounds): 0 | 1 | null {
-  if (day >= bounds.baselineStart && day < bounds.currentStart) return 0;
-  if (day >= bounds.currentStart && day < bounds.cutoff) return 1;
-  return null;
 }
 
 export function divRoundHalfUp(numerator: bigint, denominator: bigint) {
@@ -118,17 +98,8 @@ export function formatShare(numerator: number | null, denominator: number | null
   return `${formatCount(numerator)} / ${formatCount(denominator)}`;
 }
 
-export function formatPp(value: number | null) {
-  if (value == null || !Number.isFinite(value)) return "—";
-  return `${new Intl.NumberFormat("ru-RU", { signDisplay: "exceptZero", maximumFractionDigits: 1 }).format(value)} п. п.`;
-}
-
 export function metric(partial: Metric): Metric {
   return partial;
-}
-
-export function isPositiveCategoryLine(quantity: number, cents: number) {
-  return quantity > 0 && cents > 0;
 }
 
 export function pickExample<T extends { day: string; id: string }>(rows: T[]) {

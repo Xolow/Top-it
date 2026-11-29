@@ -1,11 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
-import { addDays, divRoundHalfUp, isDay, pickExample, UNKNOWN_CATEGORY } from "./contract.ts";
+import { addDays, divRoundHalfUp, pickExample } from "./contract.ts";
 import { storeFlow } from "./flow.ts";
 import { detectOutages, type CategoryEvent, type StoreVisitEvent } from "./outage.ts";
-import { promoAnalysis, suggestControl, type DailyPurchase, type PromoEvent } from "./promo.ts";
-import { basketSubstitution } from "./substitutions.ts";
 import { weekdayComparison, type DaySale } from "./weekdays.ts";
-import type { PulseContext, PulseExample, PulseLine, PulseQuery, PulseView, PublicFlow, PublicSubstitution } from "./view.ts";
+import type { PulseContext, PulseExample, PulseLine, PulseQuery, PulseView, PublicFlow } from "./view.ts";
 
 type Row = Record<string, unknown>;
 const outageCache = new WeakMap<DatabaseSync, Map<string, Extract<PulseView, { kind: "outage" }>["report"]>>();
@@ -60,17 +58,6 @@ export function buildContext(snapshot: {
   };
 }
 
-export function topCategory(database: DatabaseSync, baseline: string, current: string, store: string) {
-  const row = one(database, `SELECT l.category AS category
-    FROM receipts AS r JOIN lines AS l ON l.basket_id = r.basket_id
-    WHERE r.day >= ? AND r.day < ? AND l.quantity > 0 AND l.cents > 0 AND l.category != ?
-    ${store ? "AND r.store_id = ?" : ""}
-    GROUP BY l.category
-    ORDER BY count(DISTINCT r.household_id) DESC, l.category
-    LIMIT 1`, [baseline, current, UNKNOWN_CATEGORY, ...(store ? [store] : [])]);
-  return row ? text(row.category) : "";
-}
-
 export function topStore(database: DatabaseSync, baseline: string, current: string) {
   const row = one(database, `SELECT store_id AS id FROM receipts
     WHERE day >= ? AND day < ?
@@ -100,19 +87,15 @@ function linesFor(database: DatabaseSync, basketId: string, context: PulseContex
   });
 }
 
-function examplesFor(database: DatabaseSync, context: PulseContext, buyer: string, pairs: { role: string; start: string; end: string; category?: string; store?: string }[]): PulseExample[] {
+function examplesFor(database: DatabaseSync, context: PulseContext, buyer: string, pairs: { role: string; start: string; end: string; store: string }[]): PulseExample[] {
   if (!buyer) return [];
   return pairs.flatMap((pair) => {
-    const category = pair.category ?? "";
-    const store = pair.store ?? "";
     const rows = all(database, `SELECT r.basket_id AS id, r.day AS day, r.store_id AS store
       FROM receipts AS r
-      ${category ? "JOIN lines AS l ON l.basket_id = r.basket_id" : ""}
       WHERE r.household_id = ? AND r.day >= ? AND r.day < ?
-        ${category ? "AND l.category = ? AND l.quantity > 0 AND l.cents > 0" : ""}
-        ${store ? "AND r.store_id = ?" : ""}
+        ${pair.store ? "AND r.store_id = ?" : ""}
       GROUP BY r.basket_id, r.day, r.store_id`, [
-      buyer, pair.start, pair.end, ...(category ? [category] : []), ...(store ? [store] : []),
+      buyer, pair.start, pair.end, ...(pair.store ? [pair.store] : []),
     ]).map((row) => ({ id: text(row.id), day: text(row.day), store: text(row.store) }));
     const { picked, available } = pickExample(rows);
     if (!available || !picked) return [];
@@ -125,46 +108,6 @@ function examplesFor(database: DatabaseSync, context: PulseContext, buyer: strin
       lines: linesFor(database, picked.id, context).map((line) => ({ ...line, store_id: picked.store })),
     }];
   });
-}
-
-function substitution(database: DatabaseSync, context: PulseContext, query: PulseQuery, category: string): PublicSubstitution {
-  const { bounds } = context;
-  const store = context.scope.storeId ?? "";
-  const presence = all(database, `SELECT r.household_id AS id, CASE WHEN r.day < ? THEN 0 ELSE 1 END AS period,
-      l.category AS category, count(DISTINCT r.day) AS days
-    FROM receipts AS r JOIN lines AS l ON l.basket_id = r.basket_id
-    WHERE r.day >= ? AND r.day < ? AND l.quantity > 0 AND l.cents > 0 ${store ? "AND r.store_id = ?" : ""}
-    GROUP BY id, period, category`, [bounds.currentStart, bounds.baselineStart, bounds.cutoff, ...(store ? [store] : [])]);
-  const activity = all(database, `SELECT household_id AS id, CASE WHEN day < ? THEN 0 ELSE 1 END AS period, count(*) AS receipts
-    FROM receipts WHERE day >= ? AND day < ? ${store ? "AND store_id = ?" : ""}
-    GROUP BY id, period`, [bounds.currentStart, bounds.baselineStart, bounds.cutoff, ...(store ? [store] : [])]);
-  const report = basketSubstitution({
-    runId: context.runId,
-    bounds,
-    scope: { ...context.scope, categoryId: category, label: `${context.scope.label.split(" · ")[0]} · ${category}` },
-    category,
-    habitDays: query.habitDays,
-    presence: presence.map((row) => ({ householdId: text(row.id), period: num(row.period) === 1 ? 1 : 0, category: text(row.category), days: num(row.days) })),
-    activity: activity.map((row) => ({ householdId: text(row.id), period: num(row.period) === 1 ? 1 : 0, receipts: num(row.receipts) })),
-  });
-  const selected = report.candidates.find((item) => item.category === query.candidate);
-  const buyers = (selected?.starterIds ?? []).slice(0, 80).map((id) => ({
-    id,
-    habitDays: report.habit[id] ?? null,
-    note: "Категория появилась в корзине по сравнению с предыдущим месяцем",
-  }));
-  const { members: _members, habit: _habit, candidates: _candidates, ...rest } = report;
-  return {
-    ...rest,
-    candidates: report.candidates.slice(0, 25).map(({ starterIds: _starters, continuerIds: _continuers, ...item }) => item),
-    hiddenCandidates: Math.max(0, report.candidates.length - 25),
-    buyers,
-    buyerTotal: selected?.starterIds.length ?? 0,
-    examples: query.buyer && query.candidate ? examplesFor(database, context, query.buyer, [
-      { role: `Покупка «${category}» в базовом месяце`, category, start: bounds.baselineStart, end: bounds.currentStart, store },
-      { role: `Одна из первых покупок «${query.candidate}» в текущем месяце`, category: query.candidate, start: bounds.currentStart, end: bounds.cutoff, store },
-    ]) : [],
-  };
 }
 
 function flow(database: DatabaseSync, context: PulseContext, query: PulseQuery, storeId: string): PublicFlow {
@@ -232,11 +175,7 @@ function weekday(database: DatabaseSync, context: PulseContext, query: PulseQuer
       receipts: money ? num(money.receipts) : 0,
     };
   });
-  const report = weekdayComparison({ runId: context.runId, bounds, days, referenceCalendar: query.referenceCalendar });
-  if (query.weekday) {
-    report.dates = report.dates.filter((row) => String(row.weekday) === query.weekday || row.status !== "used");
-  }
-  return report;
+  return weekdayComparison({ runId: context.runId, bounds, days, referenceCalendar: query.referenceCalendar });
 }
 
 function cachedOutage(database: DatabaseSync, context: PulseContext, focus?: { storeId: string; category: string }) {
@@ -289,103 +228,9 @@ function cachedOutage(database: DatabaseSync, context: PulseContext, focus?: { s
   return report;
 }
 
-function dailySeries(database: DatabaseSync, context: PulseContext, start: string, end: string, store: string): DailyPurchase[] {
-  const receipts = all(database, `SELECT day, count(*) AS receipts, count(DISTINCT household_id) AS buyers, sum(cents) AS cents
-    FROM receipts WHERE day >= ? AND day < ? ${store ? "AND store_id = ?" : ""} GROUP BY day`, [start, end, ...(store ? [store] : [])]);
-  const units = new Map(all(database, `SELECT r.day AS day, sum(l.quantity) AS units
-    FROM receipts AS r JOIN lines AS l ON l.basket_id = r.basket_id
-    WHERE r.day >= ? AND r.day < ? AND l.quantity > 0 ${store ? "AND r.store_id = ?" : ""}
-    GROUP BY r.day`, [start, end, ...(store ? [store] : [])]).map((row) => [text(row.day), num(row.units)]));
-  return receipts.map((row) => ({
-    day: text(row.day),
-    salesKopecks: kopecks(num(row.cents), context),
-    receipts: num(row.receipts),
-    buyers: num(row.buyers),
-    units: units.get(text(row.day)) ?? 0,
-    covered: true,
-  }));
-}
-
-function promo(database: DatabaseSync, context: PulseContext, query: PulseQuery) {
-  if (query.scenario !== "manual" || !isDay(query.from) || !isDay(query.to) || query.from > query.to) {
-    return promoAnalysis({
-      runId: context.runId,
-      event: null,
-      coverageStart: context.bounds.baselineStart,
-      coverageEnd: context.bounds.cutoff,
-      series: [],
-    });
-  }
-  const end = addDays(query.to, 1);
-  const event: PromoEvent = {
-    eventId: `manual-${query.from}-${query.to}`,
-    name: "Сценарий с указанными датами",
-    type: "manual",
-    source: "Указанные даты",
-    start: query.from,
-    end,
-    precision: "day",
-    scopeLabel: context.scope.label,
-  };
-  const spanStart = addDays(query.from, -28);
-  const spanEnd = addDays(end, 28);
-  const store = context.scope.storeId ?? "";
-  const series = dailySeries(database, context, spanStart, spanEnd, store);
-  const coverage = one(database, "SELECT min(day) AS start, max(day) AS end FROM receipts");
-  let controlStore: string | null = null;
-  let controlReason: string | null = null;
-  let controlSeries: DailyPurchase[] | null = null;
-  if (store && query.control !== "off") {
-    if (query.control) {
-      controlStore = query.control;
-      controlReason = "Контрольный магазин указан в ссылке. Для честного сравнения его выбирают по периоду до акции.";
-    } else {
-      const pre = all(database, `SELECT store_id AS id, sum(cents) AS cents FROM receipts
-        WHERE day >= ? AND day < ? GROUP BY store_id`, [spanStart, query.from]);
-      const treated = num(pre.find((row) => text(row.id) === store)?.cents);
-      const suggestion = suggestControl(pre.map((row) => ({ id: text(row.id), preSalesKopecks: num(row.cents) })), store, treated);
-      controlStore = suggestion?.id ?? null;
-      controlReason = suggestion?.reason ?? null;
-    }
-    if (controlStore) controlSeries = dailySeries(database, context, spanStart, spanEnd, controlStore);
-  }
-  const categorySeries = context.scope.categoryId
-    ? all(database, `SELECT r.day AS day, count(DISTINCT r.basket_id) AS receipts, count(DISTINCT r.household_id) AS buyers, sum(rc.cents) AS cents
-      FROM receipts AS r JOIN receipt_categories AS rc ON rc.basket_id = r.basket_id
-      WHERE r.day >= ? AND r.day < ? AND rc.category = ? ${store ? "AND r.store_id = ?" : ""}
-      GROUP BY r.day`, [spanStart, spanEnd, context.scope.categoryId, ...(store ? [store] : [])]).map((row): DailyPurchase => ({
-      day: text(row.day),
-      salesKopecks: kopecks(num(row.cents), context),
-      receipts: num(row.receipts),
-      buyers: num(row.buyers),
-      units: 0,
-      covered: true,
-    }))
-    : null;
-  return promoAnalysis({
-    runId: context.runId,
-    event,
-    manual: true,
-    coverageStart: text(coverage?.start || spanStart),
-    coverageEnd: coverage?.end ? addDays(text(coverage.end), 1) : spanEnd,
-    series,
-    controlSeries,
-    controlStore,
-    controlReason,
-    categorySeries,
-  });
-}
-
 export function loadPulse(database: DatabaseSync, context: PulseContext, section: string, query: PulseQuery): PulseView {
   if (section === "payback") return { kind: "payback", groupSize: query.groupSize ? Number(query.groupSize) : null };
-  if (section === "weekdays" || section === "leadership") {
-    const report = weekday(database, context, section === "leadership" ? { ...query, weekday: "" } : query);
-    if (section === "weekdays") return { kind: "weekdays", report };
-    return { kind: "preview", weekday: report, outage: null };
-  }
-  if (section === "substitutions") {
-    return { kind: "substitutions", report: substitution(database, context, query, context.scope.categoryId ?? "") };
-  }
+  if (section === "leadership") return { kind: "preview", weekday: weekday(database, context, query), outage: null };
   if (section === "flow") return { kind: "flow", report: flow(database, context, query, context.scope.storeId ?? "") };
   if (section === "outage") {
     const focusStore = query.signalStore || context.scope.storeId || "";
@@ -395,6 +240,5 @@ export function loadPulse(database: DatabaseSync, context: PulseContext, section
       report: cachedOutage(database, context, focusStore && focusCategory ? { storeId: focusStore, category: focusCategory } : undefined),
     };
   }
-  if (section === "promo") return { kind: "promo", report: promo(database, context, query) };
   return { kind: "unavailable", availability: "no_observations", explanation: "Этот разбор не подключён к публикации." };
 }

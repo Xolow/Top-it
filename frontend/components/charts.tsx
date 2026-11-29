@@ -1,11 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { Category, Slice, Visit } from "../data/types";
+import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type { Category, Visit } from "../data/types";
 
 const ink = "var(--report-accent)";
-const slate = "var(--chart-comparison)";
 const axis = { fill: "var(--report-muted)", fontSize: 12 };
 const numberFormatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
 const currencyFormatter = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -53,21 +52,6 @@ function ChartTip({ active, payload, label, formatLabel }: {
     {payload.map(item => <p key={`${item.name}-${item.value}`}>
       <i style={{ background: item.color }} /><span>{item.name}</span><strong>{money(Number(item.value))}</strong>
     </p>)}
-  </div>;
-}
-
-export function TrendChart({ trend }: { trend: Slice["trend"] }) {
-  return <div className="h-56 min-w-0 sm:h-60">
-    <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-      <AreaChart data={trend} margin={{ top: 10, right: 10, bottom: 0, left: 0 }}>
-        <CartesianGrid {...grid} />
-        <XAxis dataKey="day" tickFormatter={date} tick={axis} axisLine={false} tickLine={false} minTickGap={22} />
-        <YAxis width={36} tickFormatter={(value) => numberFormatter.format(value)} tick={axis} axisLine={false} tickLine={false} domain={[0, "auto"]} />
-        <Tooltip content={<ChartTip formatLabel={day => `Неделя с ${date(String(day ?? ""))}`} />} wrapperStyle={tipShell} cursor={{ stroke: "var(--report-border)" }} />
-        <Area name="Активные VIP" dataKey="active" type="linear" stroke={slate} strokeWidth={2} fillOpacity={0} isAnimationActive={false} />
-        <Area name="В зоне риска" dataKey="risk" type="linear" stroke={ink} strokeWidth={3} fill="var(--report-accent-soft)" isAnimationActive={false} />
-      </AreaChart>
-    </ResponsiveContainer>
   </div>;
 }
 

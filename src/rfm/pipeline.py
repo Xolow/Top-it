@@ -52,7 +52,7 @@ def _execute_sql(client, filename: str, params: dict | None = None) -> None:
     for number, statement in enumerate(script.split(";"), 1):
         statement = statement.strip()
         if statement:
-            bind = {name: params[name] for name in set(re.findall(r"{(\w+):", statement))} if params else {}
+            bind = {name: params[name] for name in set(re.findall(r"{(\w+):", statement))}
             try:
                 client.command(statement, parameters=bind)
             except Exception as exc:
@@ -162,27 +162,15 @@ def _month_windows(validated, settings: dict) -> list[date]:
     return [date.fromisoformat(day) for day in windows]
 
 
-def _slices(validated, settings: dict, fixture: bool, documented_gaps: set[date]) -> list[date]:
-    if settings.get("calendar_months", False) and not fixture:
+def _slices(validated, settings: dict, fixture: bool) -> list[date]:
+    if not fixture:
         return _month_windows(validated, settings)
     start = date.fromisoformat(validated.quality["coverage_start"])
     end = date.fromisoformat(validated.quality["coverage_end"])
     main = date.fromisoformat(str(settings.get("as_of", end)))
-    earlier = date.fromisoformat(str(settings.get("comparison_as_of", main - timedelta(days=settings["comparison_offset_days"]))))
+    earlier = main - timedelta(days=settings["comparison_offset_days"])
     if not start <= earlier < main <= end:
         raise ValueError(f"Даты срезов {earlier} и {main} не входят в покрытие {start} – {end}")
-    if fixture:
-        return [earlier, main]
-    if (earlier - start).days + 1 < settings["rfm_days"]:
-        raise ValueError("Для раннего среза недостаточно истории для выбранного горизонта")
-    purchases_by_day = set(validated.lines.purchase_day.dt.date)
-    validated.quality["unobserved_days"] = sorted(str(day) for day in documented_gaps - purchases_by_day)
-    covered_days = purchases_by_day | documented_gaps
-    for as_of in (earlier, main):
-        missing_days = [as_of - timedelta(days=i) for i in range(settings["rfm_days"])
-                        if as_of - timedelta(days=i) not in covered_days]
-        if missing_days:
-            raise ValueError(f"Нет строк за {len(missing_days)} дней горизонта среза {as_of}, первая дата {min(missing_days)}")
     return [earlier, main]
 
 
@@ -215,8 +203,7 @@ def _check_run(client, run: str, slices: list[date], quality: dict) -> None:
         "countIf(is_purchase = 1), sumIf(sales_value, is_purchase = 1) FROM calc_receipts WHERE run_id = {run:String}",
         run=run,
     )
-    expected_receipt_total = financial_total
-    if not receipts or receipts != baskets or receipt_rows != rows or receipt_total != expected_receipt_total:
+    if not receipts or receipts != baskets or receipt_rows != rows or receipt_total != financial_total:
         raise ValueError("Позиции и чеки не сошлись по строкам, ключам или сумме")
     quality.update(receipts=receipts, purchase_receipts=purchases, non_purchase_receipts=receipts - purchases,
                    financial_sales=str(receipt_total), purchase_sales=str(purchase_total),
@@ -296,11 +283,9 @@ def _prepare_locked(client, data_dir: Path, output_dir: Path,
     _reset_failed_attempt(client, run_id)
     print("Проверка транзакций и справочника", flush=True)
     transactions, products = read_source(data_dir, fixture)
-    source_audit = {}
-    documented_gaps = {date(2017, 12, 25)}
     data = validate(transactions, products)
-    slices = _slices(data, settings, fixture is not None, documented_gaps)
-    quality = {**source, **source_audit, **data.quality, "run_id": run_id, "method_version": METHOD_VERSION,
+    slices = _slices(data, settings, fixture is not None)
+    quality = {**source, **data.quality, "run_id": run_id, "method_version": METHOD_VERSION,
                "slices": [day.isoformat() for day in slices], "primary_as_of": slices[-1].isoformat(),
                "parameters": settings}
     print(f"Загрузка {data.quality['accepted_rows']:,} товарных позиций", flush=True)
@@ -313,7 +298,9 @@ def _prepare_locked(client, data_dir: Path, output_dir: Path,
     for as_of in slices:
         print(f"Расчёт среза {as_of}", flush=True)
         for filename in MATERIALIZATION[1:]:
-            _execute_sql(client, filename, {**settings, "calendar_months": int(bool(settings.get("calendar_months")) and fixture is None), "run_id": run_id, "as_of": as_of})
+            _execute_sql(client, filename, {
+                **settings, "calendar_months": int(fixture is None), "run_id": run_id, "as_of": as_of,
+            })
     _check_run(client, run_id, slices, quality)
     _publish(client, run_id, quality)
     _write_quality(client, output_dir, run_id, quality)

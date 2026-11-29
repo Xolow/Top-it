@@ -6,16 +6,13 @@ import {
   availabilityLabel,
   formatCount,
   formatKopecks,
-  formatPp,
   formatShare,
   PULSE_SECTIONS,
-  WEEKDAY_NAMES,
 } from "../data/pulse/contract.ts";
 import { PAYBACK_EXAMPLE, calculatePayback, kopecksNumber, rationalNumber, type PaybackInput } from "../data/pulse/payback.ts";
 import type { InsightsHref } from "../data/insights-types";
-import type { PulseExample, PulseView, PublicFlow, PublicSubstitution } from "../data/pulse/view.ts";
+import type { PulseExample, PulseView, PublicFlow } from "../data/pulse/view.ts";
 import type { OutageReport } from "../data/pulse/outage.ts";
-import type { WeekdayReport } from "../data/pulse/weekdays.ts";
 import { receiptColumns } from "./receipt-columns";
 import { ReceiptDisclosure } from "./receipt-disclosure";
 
@@ -70,10 +67,9 @@ function BuyerList({ buyers, total, href, open }: {
     <p className="leadership-note">Показаны {formatCount(buyers.length)} из {formatCount(total)}. Один ID может объединять покупки семьи.</p>
     <div className="client-table-wrap" role="region" tabIndex={0} aria-label="Покупатели группы">
       <table className="client-table">
-        <thead><tr><th scope="col">Человек</th><th scope="col">Дней с категорией в базе</th><th scope="col">Наблюдение</th></tr></thead>
+        <thead><tr><th scope="col">Человек</th><th scope="col">Наблюдение</th></tr></thead>
         <tbody>{buyers.map((buyer) => <tr key={buyer.id}>
           <th scope="row"><Go to={href({ buyer: buyer.id })} open={open}>#{buyer.id}</Go></th>
-          <td>{buyer.habitDays == null ? "—" : formatCount(buyer.habitDays)}</td>
           <td>{buyer.note}</td>
         </tr>)}</tbody>
       </table>
@@ -145,39 +141,6 @@ function OutageList({ report, href, open, compact = false }: {
   </div>;
 }
 
-function SubstitutionScreen({ report, href, open }: { report: PublicSubstitution; href: InsightsHref; open: (path: string) => void }) {
-  const groups = [
-    ["Продолжили брать категорию", report.groups.kept],
-    ["Покупали без неё", report.groups.switched],
-    ["Покупок не видно", report.groups.absent],
-  ] as const;
-  return <div className="pulse-stack">
-    <Status value={report.availability} />
-    <p className="leadership-note">Категория «{report.category}». База {formatCount(report.base)}. {groups.map(([label, value]) => `${label}: ${formatCount(value)}`).join(" · ")}. Сумма исходов {formatCount(report.groups.kept + report.groups.switched + report.groups.absent)}.</p>
-    {report.habitDays > 1 && <p className="leadership-note">В базу входят покупатели с категорией минимум в {report.habitDays} разных днях. Правило общее для всех исходов.</p>}
-    <Go to={href({ habit: report.habitDays > 1 ? null : "2", candidate: null, buyer: null })} open={open}>{report.habitDays > 1 ? "Считать любую покупку в базе" : "Оставить тех, кто брал категорию два дня"}</Go>
-    <div className="pixel-table"><div className="client-table-wrap" role="region" tabIndex={0} aria-label="Кандидаты на замену">
-      <table className="client-table">
-        <thead><tr>
-          <th scope="col">Категория появилась в корзине</th><th scope="col">Начали</th><th scope="col">Продолжили</th>
-          <th scope="col">Доля начавших</th><th scope="col">Сравнение с теми, кто сохранил категорию</th>
-        </tr></thead>
-        <tbody>{report.candidates.map((row) => <tr key={row.category}>
-          <th scope="row"><Go to={href({ candidate: row.category, buyer: null })} open={open}>{row.category}</Go></th>
-          <td>{formatCount(row.starters)}</td><td>{formatCount(row.continuers)}</td>
-          <td>{formatShare(row.starters, row.starterDenominator)}</td>
-          <td>{row.comparison === "data" ? formatPp(row.deltaPp) : `Малая выборка · знаменатели ${formatCount(row.starterDenominator)} и ${formatCount(row.keptDenominator)}`}</td>
-        </tr>)}</tbody>
-      </table>
-    </div></div>
-    {report.hiddenCandidates > 0 && <p className="leadership-note">Ещё {formatCount(report.hiddenCandidates)} категорий ниже по числу начавших.</p>}
-    {report.excludedUnknownStarters > 0 && <p className="leadership-note">Неизвестная категория исключена из списка. Начали брать её {formatCount(report.excludedUnknownStarters)} человек.</p>}
-    <BuyerList buyers={report.buyers} total={report.buyerTotal} href={href} open={open} />
-    {report.examples.map((example) => <Lines key={example.role} example={example} />)}
-    <Method>{report.explanation} Доли по разным категориям читаются по отдельности. Совместная покупка исходной категории оставляет человека среди тех, кто её сохранил.</Method>
-  </div>;
-}
-
 function FlowScreen({ report, href, open }: { report: PublicFlow; href: InsightsHref; open: (path: string) => void }) {
   const cards = [
     ["Вернулись в точку", report.returned, report.base, "Знаменатель — вся база"],
@@ -204,42 +167,6 @@ function FlowScreen({ report, href, open }: { report: PublicFlow; href: Insights
     <p className="leadership-note">Режим «Основная точка в текущем месяце» сходится с группой перетока: {formatCount(report.primaryTotals)} из {formatCount(report.flowed)}. Один человек может войти в несколько точек.</p>
     <BuyerList buyers={report.buyers} total={report.buyerTotal} href={href} open={open} />
     {report.examples.map((example) => <Lines key={example.role} example={example} />)}
-    <Method>{report.explanation}</Method>
-  </div>;
-}
-
-function WeekdayScreen({ report, href, open }: { report: WeekdayReport; href: InsightsHref; open: (path: string) => void }) {
-  return <div className="pulse-stack">
-    <Status value={report.availability} />
-    <div className="pulse-trio" aria-label="Разложение изменения">
-      <div><span>Фактическое изменение</span><strong>{signed(report.totalDifferenceKopecks)}</strong></div>
-      <div><span>Вклад календаря</span><strong>{signed(report.calendarDifferenceKopecks)}</strong></div>
-      <div><span>После поправки</span><strong>{signed(report.remainingDifferenceKopecks)}</strong></div>
-    </div>
-    <p className="leadership-note">Сопоставимая часть {formatKopecks(report.baseComparableKopecks)} → {formatKopecks(report.currentComparableKopecks)}. Ожидали {formatKopecks(report.currentExpectedKopecks)}. Полный итог {formatKopecks(report.fullBaselineKopecks)} → {formatKopecks(report.fullCurrentKopecks)}{report.fullScopeDiffers ? ". Его состав отличается от сопоставимой части." : "."}</p>
-    <p className="leadership-note">Относительно ожидаемого уровня {report.relativeToExpected == null ? "—" : `${formatCount(report.relativeToExpected * 100)}%`}. Средний чек сопоставимых дат текущего месяца — их сумма, делённая на число чеков: {report.averageCheckKopecks == null ? "—" : formatKopecks(report.averageCheckKopecks)}. Дат в расчёте {formatCount(report.usedDates)}, исключено {formatCount(report.excludedDates)}.</p>
-    <Go to={href({ ru: report.referenceCalendar ? null : "1" })} open={open}>{report.referenceCalendar ? "Скрыть справочные даты РФ" : "Показать справочные даты РФ"}</Go>
-    <div className="pixel-table"><div className="client-table-wrap" role="region" tabIndex={0} aria-label="Дни недели">
-      <table className="client-table">
-        <thead><tr><th scope="col">День</th><th scope="col">Даты было</th><th scope="col">Даты стало</th><th scope="col">Среднее было</th><th scope="col">Среднее стало</th><th scope="col">Чеки стало</th></tr></thead>
-        <tbody>{report.rows.map((row) => <tr key={row.weekday}>
-          <th scope="row"><Go to={href({ weekday: String(row.weekday) })} open={open}>{row.label}</Go></th>
-          <td>{formatCount(row.baselineDates)}</td><td>{formatCount(row.currentDates)}</td>
-          <td>{formatKopecks(row.baselineMeanKopecks)}</td><td>{formatKopecks(row.currentMeanKopecks)}</td>
-          <td>{formatCount(row.currentReceipts)}</td>
-        </tr>)}</tbody>
-      </table>
-    </div></div>
-    <div className="pixel-table"><div className="client-table-wrap" role="region" tabIndex={0} aria-label="Даты и покрытие">
-      <table className="client-table">
-        <thead><tr><th scope="col">Дата</th><th scope="col">День</th><th scope="col">Статус</th><th scope="col">Выручка</th><th scope="col">Метка</th></tr></thead>
-        <tbody>{report.dates.slice(0, 90).map((row) => <tr key={row.day}>
-          <th scope="row">{row.day}</th><td>{WEEKDAY_NAMES[row.weekday]}</td><td>{row.reason}</td>
-          <td>{row.status === "used" ? formatKopecks(row.salesKopecks) : "—"}</td>
-          <td>{row.mark ? `${row.mark.label}. ${row.mark.type === "holiday" ? "Праздник" : "Перенос выходного"}. ${row.mark.source}` : "Без справочной метки"}</td>
-        </tr>)}</tbody>
-      </table>
-    </div></div>
     <Method>{report.explanation}</Method>
   </div>;
 }
@@ -396,61 +323,6 @@ function PaybackScreen({ groupSize }: { groupSize: number | null }) {
   </div>;
 }
 
-function PromoChart({ days, start, end }: { days: { day: string; salesKopecks: number }[]; start: string; end: string }) {
-  if (days.length < 2) return null;
-  const max = Math.max(...days.map((day) => day.salesKopecks), 1);
-  const width = 640;
-  const height = 160;
-  const step = width / Math.max(1, days.length - 1);
-  const points = days.map((day, index) => `${index * step},${height - (day.salesKopecks / max) * (height - 16)}`).join(" ");
-  const from = Math.max(0, days.findIndex((day) => day.day >= start));
-  const endIndex = days.findIndex((day) => day.day >= end);
-  const to = endIndex < 0 ? days.length - 1 : endIndex;
-  return <div className="pulse-chart-frame"><svg className="pulse-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Выручка по дням, период акции выделен">
-    <rect x={from * step} y="0" width={Math.max(0, (to - from) * step)} height={height} fill="var(--report-accent-soft)" />
-    <polyline points={points} fill="none" stroke="var(--report-accent-text)" strokeWidth="2" />
-  </svg></div>;
-}
-
-function PromoScreen({ view, href, open }: { view: Extract<PulseView, { kind: "promo" }>; href: InsightsHref; open: (path: string) => void }) {
-  const report = view.report;
-  const [from, setFrom] = useState(report.event?.start ?? "2017-03-01");
-  const [to, setTo] = useState(report.event ? report.windows.find((window) => window.key === "during")?.end ?? report.event.end : "2017-03-15");
-  const during = report.windows.find((window) => window.key === "during");
-  const openScenario = (event: { preventDefault: () => void }) => {
-    event.preventDefault();
-    open(href({ section: "promo", scenario: "manual", from, to }));
-  };
-  return <div className="pulse-stack">
-    <Status value={report.availability} />
-    <p className="leadership-note">{report.explanation}</p>
-    {report.event && <p className="leadership-note">{report.event.name}. Источник: {report.event.source}. Область: {report.event.scopeLabel}. {report.controlReason}</p>}
-    <form className="pulse-form" onSubmit={openScenario}>
-      <label className="pulse-field">Начало<span className="pixel-field"><input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></span></label>
-      <label className="pulse-field">Окончание, включительно<span className="pixel-field"><input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></span></label>
-      <button type="button" className="pulse-button" onClick={(event) => { if (event.detail > 0) event.currentTarget.blur(); openScenario(event); }}>Открыть сценарий с указанными датами</button>
-    </form>
-    {during && <PromoChart days={report.chart} start={during.start} end={during.end} />}
-    {report.windows.length > 0 && <div className="pulse-trio">
-      <div><span>Во время</span><strong>{report.duringDeltaKopecks == null ? "—" : signed(report.duringDeltaKopecks)}</strong></div>
-      <div><span>После</span><strong>{report.afterDeltaKopecks == null ? "—" : signed(report.afterDeltaKopecks)}</strong></div>
-      <div><span>Вместе</span><strong>{report.combinedDeltaKopecks == null ? "—" : signed(report.combinedDeltaKopecks)}</strong></div>
-    </div>}
-    {report.windows.length > 0 && <div className="pixel-table"><div className="client-table-wrap" role="region" tabIndex={0} aria-label="Окна акции">
-      <table className="client-table">
-        <thead><tr><th scope="col">Окно</th><th scope="col">Даты</th><th scope="col">Дней</th><th scope="col">Выручка</th><th scope="col">Чеки</th><th scope="col">Покупатели</th><th scope="col">Единицы</th></tr></thead>
-        <tbody>{report.windows.map((window) => <tr key={window.key}>
-          <th scope="row">{window.label}{window.clipped ? " · обрезано" : ""}</th>
-          <td>{window.start} — {window.end}</td><td>{formatCount(window.observedDays)} / {formatCount(window.requestedDays)}</td>
-          <td>{formatKopecks(window.salesKopecks)}</td><td>{formatCount(window.receipts)}</td><td>{formatCount(window.buyers)}</td><td>{formatCount(window.units)}</td>
-        </tr>)}</tbody>
-      </table>
-    </div></div>}
-    <p className="leadership-note">Разность изменений после акции {report.afterDid == null ? "—" : signed(report.afterDid)} на один сопоставимый день. Во время акции {report.duringDid == null ? "—" : signed(report.duringDid)}.</p>
-    {report.warnings.map((warning) => <p key={warning} className="leadership-note">{warning}</p>)}
-  </div>;
-}
-
 export function PulseScreen({ view, href, open, groupSize }: {
   view?: PulseView | null;
   href: InsightsHref;
@@ -465,9 +337,7 @@ export function PulseScreen({ view, href, open, groupSize }: {
   }
   return <div className="pulse-stack">
     <Go to={href({ section: "leadership", candidate: null, buyer: null, destination: null, weekday: null })} open={open}>Вернуться к сводке</Go>
-    {view.kind === "substitutions" && <SubstitutionScreen report={view.report} href={href} open={open} />}
     {view.kind === "flow" && <FlowScreen report={view.report} href={href} open={open} />}
-    {view.kind === "weekdays" && view.report && <WeekdayScreen report={view.report} href={href} open={open} />}
     {view.kind === "outage" && <div className="pulse-stack"><Status value={view.report.availability} /><OutageList report={view.report} href={href} open={open} /><Method>{view.report.explanation}</Method></div>}
     {view.kind === "payback" && <PaybackScreen key={String(groupSize ?? view.groupSize ?? "example")} groupSize={groupSize ?? view.groupSize} />}
   </div>;

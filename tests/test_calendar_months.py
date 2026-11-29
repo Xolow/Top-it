@@ -15,28 +15,28 @@ def data(start, end, missing=()):
 
 def test_months_across_leap_year_and_partial_edges():
     sample = data('2019-12-15', '2020-04-15')
-    assert _slices(sample, {'calendar_months': True}, False, set()) == [date(2020, 2, 29), date(2020, 3, 31)]
+    assert _slices(sample, {}, False) == [date(2020, 2, 29), date(2020, 3, 31)]
     assert sample.quality['windows']['2020-02-29'] == {
         'baseline_start': '2020-01-01', 'current_start': '2020-02-01', 'cutoff': '2020-03-01'}
 
 
-def test_missing_day_excludes_both_adjacent_pairs_even_if_documented():
+def test_missing_day_excludes_both_adjacent_pairs():
     sample = data('2017-10-01', '2018-02-28', ['2017-12-25'])
-    assert _slices(sample, {'calendar_months': True}, False, {date(2017, 12, 25)}) == [date(2017, 11, 30), date(2018, 2, 28)]
+    assert _slices(sample, {}, False) == [date(2017, 11, 30), date(2018, 2, 28)]
     assert sample.quality['windows']['2018-02-28']['baseline_start'] == '2018-01-01'
 
 
 def test_as_of_excludes_incomplete_month_and_insufficient_coverage():
     sample = data('2020-01-01', '2020-03-31')
-    assert _slices(sample, {'calendar_months': True, 'as_of': date(2020, 3, 15)}, False, set()) == [date(2020, 2, 29)]
+    assert _slices(sample, {'as_of': date(2020, 3, 15)}, False) == [date(2020, 2, 29)]
     with pytest.raises(ValueError, match='двух соседних'):
-        _slices(data('2020-01-02', '2020-02-29'), {'calendar_months': True}, False, set())
+        _slices(data('2020-01-02', '2020-02-29'), {}, False)
 
 
 def test_fixture_preserves_existing_slices():
     sample = data('2020-01-01', '2020-03-31')
-    settings = {'calendar_months': True, 'comparison_offset_days': 30}
-    assert _slices(sample, settings, True, set()) == [date(2020, 3, 1), date(2020, 3, 31)]
+    settings = {'comparison_offset_days': 30}
+    assert _slices(sample, settings, True) == [date(2020, 3, 1), date(2020, 3, 31)]
     assert 'windows' not in sample.quality
 
 

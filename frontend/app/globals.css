@@ -905,7 +905,7 @@
     .pixel-table, .registry-search, .widget-board-action, .widget-detail-control,
     .registry-segments button, .pixel-field, .leadership-kpi, .leadership-filter-control,
     .leadership-filter-popup, .leadership-extras details, .meeting-summary, .sk,
-    .pulse-trio > div, .pulse-signal, .pulse-control, .pulse-form fieldset, .pulse-chart-frame) {
+    .pulse-trio > div, .pulse-signal, .pulse-control) {
   isolation: isolate;
   border-width: 0;
   border-radius: 0;
@@ -929,7 +929,7 @@
     .hypothesis-grid article, .insights-kpis > div, .insights-waterfall, .pixel-table, .registry-search,
     .widget-board-action, .widget-detail-control, .registry-segments button, .pixel-field,
     .leadership-kpi, .leadership-filter-control, .leadership-extras details, .meeting-summary, .sk,
-    .pulse-trio > div, .pulse-signal, .pulse-control, .pulse-form fieldset, .pulse-chart-frame) {
+    .pulse-trio > div, .pulse-signal, .pulse-control) {
   position: relative;
 }
 :is(.report-state, .rfm-metrics > div, .hypothesis-grid article) { --frame-fill: var(--report-tint); }

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
@@ -24,6 +24,13 @@ before(async () => {
   nativePerson = active.people.find(person => active.details[person.id]?.totals && active.details[person.id]?.lines?.length);
   directory = await mkdtemp(join(tmpdir(), "top-it-browser-"));
   file = join(directory, "snapshot.json");
+  const runIds = new Set(activeSlices.map(slice => slice.run_id).filter(run => /^[a-f\d]{64}$/.test(run)));
+  for (const runId of runIds) {
+    const archive = `analytics-${runId}.sqlite.gz`;
+    await copyFile(join(dirname(source), archive), join(directory, archive)).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+    });
+  }
   await replaceSnapshot();
   server = spawn(process.execPath, [
     join(frontend, "node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "0",
@@ -418,6 +425,19 @@ test("Окупаемость: адаптивная форма и пересчё�
   });
 });
 
+test("Старые ссылки на аналитику открывают сводку с исходными фильтрами", async () => {
+  for (const section of ["substitutions", "weekdays", "promo"]) {
+    const params = new URLSearchParams({ section, date: active.day, store: "367" });
+    const response = await fetch(`${origin}/?${params}`, { redirect: "manual" });
+    assert.equal(response.status, 307);
+    const redirect = new URL(response.headers.get("location"), origin);
+    assert.equal(redirect.searchParams.get("section"), "leadership");
+    assert.equal(redirect.searchParams.get("date"), active.day);
+    assert.equal(redirect.searchParams.get("store"), "367");
+    assert.equal((await fetch(`${origin}/api/pulse?${params}`)).status, 400);
+  }
+});
+
 test("Отсутствующая и повреждённая публикация восстанавливается", async () => {
   await rm(file);
   try {
@@ -597,7 +617,7 @@ test("Историческая проверка, приоритеты и вос�
   await offlineBrowser(1440, async page => {
     await page.goto(route("overview", april.day));
     assert.equal(await page.getByRole("group", { name: "Группа покупателей" }).count(), 0);
-    await seen(page.getByRole("heading", { name: "Что повлияло на выручку" }));
+    await seen(page.getByRole("heading", { name: "Что изменило выручку", exact: true }));
     await page.getByRole("button", { name: "Подробности: Что изменило выручку" }).click();
     const explanation = page.locator("section").filter({ has: page.getByRole("heading", { name: "Что изменило выручку" }) });
     await seen(explanation.getByText(/\+1,50%/));
