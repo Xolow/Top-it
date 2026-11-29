@@ -2,7 +2,7 @@ import type { MonthComparison } from "./types";
 
 type Goal = "no_purchase" | "lower_frequency";
 type Strategy = "rfm" | "recency";
-export type PrioritySort = "id" | "pause" | "frequency" | "spend" | "categories";
+export type PrioritySort = "id" | "pause" | "frequency" | "spend" | "categories" | "average_check";
 
 export type InsightsFilters = {
   store: string;
@@ -110,6 +110,7 @@ export type PriorityRow = {
   baselineFrequency: number;
   currentFrequency: number;
   baselineSpend: number;
+  baselineAverageCheck: number | null;
   currentSpend: number;
   droppedCategories: string[];
 };

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { BuyerMovements } from "./insights";
+import { BuyerMovements, revenueFactors } from "./insights";
 import type { InsightsFilters, InsightsHref, LeadershipReport } from "../data/insights-types";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
@@ -133,21 +133,36 @@ function StoreCategoryMap({ map, href }: {
   );
 }
 
-function LeadershipExtras({ current, meetingText }: {
-  current: LeadershipReport["summary"]["current"];
-  meetingText: string;
+type MeetingMetric = {
+  label: string;
+  before: string;
+  current: string;
+  change: string | null;
+  direction: number;
+};
+
+function MeetingSummary({ period, scope, metrics, attention }: {
+  period: string;
+  scope: string;
+  metrics: MeetingMetric[];
+  attention: string | null;
 }) {
-  const [target, setTarget] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
-  const targetValue = Number(target);
-  const average = current.averageCheck;
-  const canCalculate = average != null && average > 0;
-  const extraChecks = canCalculate && target !== "" && Number.isFinite(targetValue) && targetValue >= 0
-    ? Math.max(0, Math.ceil(targetValue / average - current.purchasesPerDay)) : null;
 
   async function copySummary() {
+    const text = [
+      "Сводка для совещания · DATA PULSE",
+      period,
+      scope,
+      "",
+      "Ключевые показатели",
+      ...metrics.map(({ label, before, current, change }) =>
+        `• ${label} — ${before} → ${current}${change ? ` (${change})` : ""}`),
+      ...(attention ? ["", "Что проверить", attention] : []),
+    ].join("\n");
+
     try {
-      await navigator.clipboard.writeText(meetingText);
+      await navigator.clipboard.writeText(text);
       setCopyStatus("Сводка скопирована");
     } catch {
       setCopyStatus("Выделите текст сводки и скопируйте его вручную.");
@@ -157,34 +172,39 @@ function LeadershipExtras({ current, meetingText }: {
   return (
     <div className="leadership-extras">
       <details>
-        <summary>Калькулятор цели</summary>
-        <div className="leadership-extra-content">
-          <p>Расчёт предполагает сохранение текущего среднего чека.</p>
-          <label>
-            Цель выручки в день, ₽
-            <span className="pixel-field">
-              <input type="number" min="0" step="any" value={target} onChange={event => setTarget(event.target.value)}
-                placeholder="Например, 800000" />
-            </span>
-          </label>
-          <p>Сейчас {money(current.salesPerDay)} в день · {number.format(current.purchasesPerDay)} чека в день.</p>
-          <output>
-            {extraChecks != null ? `Дополнительно нужно ${number.format(extraChecks)} чеков в день` :
-              canCalculate ? "Введите цель по выручке в день." : "Для расчёта средний чек должен быть больше нуля."}
-          </output>
-        </div>
-      </details>
-      <details>
-        <summary>Сводка для совещания</summary>
-        <div className="leadership-extra-content">
+        <summary id="leadership-meeting-title">Сводка для совещания</summary>
+        <section className="leadership-extra-content" aria-labelledby="leadership-meeting-title">
+          <header className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <p className="font-semibold">{period}</p>
+            <p className="text-[var(--report-muted)]">{scope}</p>
+          </header>
           <div className="meeting-summary">
-            <pre>{meetingText}</pre>
+            <h2 className="mb-3 text-base font-semibold">Ключевые показатели</h2>
+            <dl className="grid gap-x-6 gap-y-3 @3xl:grid-cols-2">
+              {metrics.map(metric => (
+                <div key={metric.label} className="grid gap-1 border-t border-[var(--report-border)] pt-2">
+                  <dt className="text-[var(--report-muted)]">{metric.label}</dt>
+                  <dd className="flex flex-wrap items-baseline gap-x-2 gap-y-1 tabular-nums">
+                    <span>{metric.before} → <strong>{metric.current}</strong></span>
+                    {metric.change && (
+                      <span className="leadership-group-delta" data-direction={metric.direction}>{metric.change}</span>
+                    )}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           </div>
+          {attention && (
+            <div className="grid max-w-[70ch] gap-1">
+              <h2 className="text-base font-semibold">Что проверить</h2>
+              <p>{attention}</p>
+            </div>
+          )}
           <div className="meeting-copy">
             <button type="button" onClick={copySummary}>Скопировать сводку</button>
             <span role="status">{copyStatus}</span>
           </div>
-        </div>
+        </section>
       </details>
     </div>
   );
@@ -203,6 +223,8 @@ export function LeadershipPanel({ report, filters, href }: {
   const hasReceipts = baseline.purchases > 0 || current.purchases > 0;
   const dailyChange = percentChange(baseline.salesPerDay, current.salesPerDay);
   const declineLabel = decline ? `Магазин №${decline.store} · ${decline.category}` : "";
+  const factors = revenueFactors(report.summary);
+  const maxFactor = Math.max(1, ...factors.map(factor => Math.abs(factor.displayValue)));
   const trend = (before: number | null, after: number | null) =>
     before == null || after == null ? 0 : Math.sign(after - before);
   const kpis = [
@@ -219,19 +241,23 @@ export function LeadershipPanel({ report, filters, href }: {
     filters.store ? `Магазин №${filters.store}` : "Все магазины",
     filters.category || "Все категории",
   ].join(" · ");
-  const meetingText = [
-    `DATA PULSE · ${period}`,
-    scope,
-    ...kpis.map(kpi => `${kpi.label} ${kpi.before} → ${kpi.current}${kpi.change ? ` (${kpi.change})` : ""}`),
-    `Выручка в день ${money(baseline.salesPerDay)} → ${money(current.salesPerDay)}`,
-    decline ? `Наибольшее снижение ${declineLabel}, ${signedRubles.format(decline.delta)}.` : "",
-  ].filter(Boolean).join("\n");
+  const meetingMetrics = [
+    ...kpis,
+    { label: "Выручка в день", before: money(baseline.salesPerDay), current: money(current.salesPerDay),
+      change: dailyChange, direction: Math.sign(dailyDelta) },
+  ];
+  const attention = decline
+    ? `Наибольшее снижение выручки в паре «${declineLabel}» составило ${money(Math.abs(decline.delta))}. Чеки ${number.format(decline.baselineReceipts)} → ${number.format(decline.currentReceipts)}.`
+    : null;
 
   return (
-    <section className="leadership" aria-label="Показатели сводки">
-      <p className="leadership-period">{period} · {baseline.days} → {current.days} дней</p>
+    <section className="leadership @container" aria-label="Показатели сводки">
+      <div className="leadership-period flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <span>{period} · {baseline.days} → {current.days} дней</span>
+        <strong className="font-semibold text-[var(--report-ink)]">{scope}</strong>
+      </div>
       {filters.category && <p className="leadership-note">Средний чек рассчитан по сумме строк выбранной категории в чеках с ней.</p>}
-      <dl className="leadership-kpis">
+      <dl className="grid gap-3 @xs:grid-cols-2 @4xl:grid-cols-4">
         {kpis.map(kpi => (
           <div key={kpi.label} className="leadership-kpi">
             <dt>{kpi.label}</dt>
@@ -241,31 +267,56 @@ export function LeadershipPanel({ report, filters, href }: {
         ))}
       </dl>
       <section className="report-panel leadership-signals">
-        <h2>На что обратить внимание</h2>
+        <div className="panel-heading">
+          <h2>Что повлияло на выручку</h2>
+          <p>Вклад факторов в изменение за месяц.</p>
+        </div>
         {hasReceipts ? (
-          <ul>
-            <li>
-              {opposed
-                ? `Выручка за месяц изменилась на ${signedRubles.format(salesDelta)}, а выручка в день — на ${dailyChange}. В месяцах разное число дней.`
-                : `Выручка в день ${money(baseline.salesPerDay)} → ${money(current.salesPerDay)}${dailyChange ? ` (${dailyChange})` : ""}.`}
-            </li>
-            {decline && (
+          <>
+            <dl className="grid gap-3 text-sm tabular-nums">
+              {factors.map(factor => (
+                <div key={factor.label} className="grid gap-1.5">
+                  <div className="flex flex-wrap justify-between gap-x-3">
+                    <dt>{factor.label}</dt>
+                    <dd className="leadership-group-delta" data-direction={Math.sign(factor.displayValue)}>
+                      {signedRubles.format(factor.displayValue)}
+                    </dd>
+                  </div>
+                  <div className="insights-factor-track" aria-hidden="true">
+                    <i className={factor.value < 0 ? "negative" : "positive"}
+                      style={{ width: `${Math.abs(factor.displayValue) / maxFactor * 100}%` }} />
+                  </div>
+                </div>
+              ))}
+              <div className="flex flex-wrap justify-between gap-x-3 border-t border-[var(--report-border)] pt-2 font-semibold">
+                <dt>Изменение выручки за месяц</dt>
+                <dd className="leadership-group-delta" data-direction={Math.sign(salesDelta)}>{signedRubles.format(salesDelta)}</dd>
+              </div>
+            </dl>
+            <ul>
               <li>
-                Наибольшее снижение среди сочетаний{": "}
-                <Link className="report-link" href={href({ section: "leadership", store: decline.store, category: decline.category }) + "#leadership-filters"} prefetch={false}>
-                  {declineLabel}
-                </Link>
-                {" · "}{signedRubles.format(decline.delta)} · чеки {decline.baselineReceipts} → {decline.currentReceipts}.
+                {opposed
+                  ? `Выручка за месяц изменилась на ${signedRubles.format(salesDelta)}, а выручка в день — на ${dailyChange}. В месяцах разное число дней.`
+                  : `Выручка в день ${money(baseline.salesPerDay)} → ${money(current.salesPerDay)}${dailyChange ? ` (${dailyChange})` : ""}.`}
               </li>
-            )}
-            <li>
-              <Link className="report-link" href={href({ section: "priorities", sort: "spend" })} prefetch={false}>Открыть список для проверки удержания →</Link>
-            </li>
-          </ul>
+              {decline && (
+                <li>
+                  Наибольшее снижение среди сочетаний{": "}
+                  <Link className="report-link" href={href({ section: "leadership", store: decline.store, category: decline.category }) + "#leadership-filters"} prefetch={false}>
+                    {declineLabel}
+                  </Link>
+                  {" · "}{signedRubles.format(decline.delta)} · чеки {decline.baselineReceipts} → {decline.currentReceipts}.
+                </li>
+              )}
+              <li>
+                <Link className="report-link" href={href({ section: "priorities", strategy: "rfm", sort: "average_check" })} prefetch={false}>Открыть список для проверки удержания →</Link>
+              </li>
+            </ul>
+          </>
         ) : <p>В выбранной группе нет покупок за эти месяцы. Измените фильтры, чтобы увидеть показатели.</p>}
       </section>
-      <BuyerContribution groups={report.groups} />
       <StoreCategoryMap map={report.map} href={href} />
+      <BuyerContribution groups={report.groups} />
       {report.buyers.length > 0 && <div className="leadership-extras">
         <details>
           <summary>Покупатели в выбранной области</summary>
@@ -274,7 +325,8 @@ export function LeadershipPanel({ report, filters, href }: {
           </div>
         </details>
       </div>}
-      <LeadershipExtras key={meetingText} current={current} meetingText={meetingText} />
+      <MeetingSummary key={`${period} · ${scope}`} period={period} scope={scope}
+        metrics={meetingMetrics} attention={attention} />
     </section>
   );
 }

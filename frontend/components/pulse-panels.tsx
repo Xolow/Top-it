@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import {
   availabilityLabel,
   formatCount,
@@ -18,8 +18,10 @@ import type { OutageReport } from "../data/pulse/outage.ts";
 import type { WeekdayReport } from "../data/pulse/weekdays.ts";
 import { receiptColumns } from "./receipt-columns";
 
-function Go({ to, open, children }: { to: string; open: (path: string) => void; children: ReactNode }) {
-  return <Link href={to} className="report-link" prefetch={false} scroll={false} onNavigate={(event) => { event.preventDefault(); open(to); }}>{children}</Link>;
+function Go({ to, open, children, control = false }: { to: string; open: (path: string) => void; children: ReactNode; control?: boolean }) {
+  return <Link href={to} className={control ? "pulse-control" : "report-link"} prefetch={false} scroll={false}
+    onClick={(event) => { if (event.detail > 0) event.currentTarget.blur(); }}
+    onNavigate={(event) => { event.preventDefault(); open(to); }}>{children}</Link>;
 }
 
 function signed(kopecks: number) {
@@ -115,7 +117,7 @@ export function PulseHub({ href, open, preview, date }: {
       <div><span>После поправки</span><strong>{signed(weekday.remainingDifferenceKopecks)}</strong></div>
     </div>}
     <div className="pulse-links">
-      {PULSE_SECTIONS.map((item) => <Go key={item.key} to={href({ section: item.key, candidate: null, buyer: null, destination: null })} open={open}>{item.title}</Go>)}
+      {PULSE_SECTIONS.map((item) => <Go key={item.key} control to={href({ section: item.key, candidate: null, buyer: null, destination: null })} open={open}>{item.title}</Go>)}
     </div>
     <div aria-live="polite">
       {waiting && <p className="leadership-note">Считаем сигналы по полным неделям.</p>}
@@ -134,7 +136,7 @@ function OutageList({ report, href, open, compact = false }: {
     {report.signals.map((signal) => <article key={`${signal.storeId}-${signal.category}`} className="pulse-signal">
       <h3>Магазин №{signal.storeId} · {signal.category}</h3>
       <p>{signal.localSignal ? "Локальный сигнал" : availabilityLabel[signal.availability]} · неделя {signal.windowStart}</p>
-      <p>Сейчас {signal.currentShare == null ? "—" : `${formatCount(signal.currentShare * 100)}%`}, типично {signal.historicalMedian == null ? "—" : `${formatCount(signal.historicalMedian * 100)}%`} · {formatPp(signal.deviationPp)}</p>
+      <p>Сейчас {signal.currentShare == null ? "—" : `${formatCount(signal.currentShare * 100)}%`}, типично {signal.historicalMedian == null ? "—" : `${formatCount(signal.historicalMedian * 100)}%`}</p>
       <p>Без категории {formatShare(signal.numerator, signal.denominator)} · контрольных точек {formatCount(signal.controlStores)}</p>
       {!compact && <p>{signal.explanation}</p>}
       <Go to={href({ section: "outage", signalStore: signal.storeId, signalCategory: signal.category, store: signal.storeId, category: signal.category })} open={open}>Открыть сигнал</Go>
@@ -241,8 +243,23 @@ function WeekdayScreen({ report, href, open }: { report: WeekdayReport; href: In
   </div>;
 }
 
-function Field({ label, value, setValue, suffix }: { label: string; value: string; setValue: (value: string) => void; suffix: string }) {
-  return <label className="pulse-field">{label}<span className="pixel-field"><input inputMode="decimal" value={value} onChange={(event) => setValue(event.target.value)} /></span><span>{suffix}</span></label>;
+function PaybackField({ label, value, setValue, suffix, whole = false }: {
+  label: string;
+  value: string;
+  setValue: (value: string) => void;
+  suffix: string;
+  whole?: boolean;
+}) {
+  const id = useId();
+  return <div className="grid min-w-0 content-start gap-2">
+    <label className="text-sm font-semibold" htmlFor={id}>{label}</label>
+    <div className="pixel-field payback-field grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center">
+      <input id={id} aria-describedby={`${id}-unit`} inputMode={whole ? "numeric" : "decimal"} value={value}
+        className="min-h-11 min-w-0 bg-transparent px-3 py-2 tabular-nums"
+        onChange={event => setValue(event.target.value)} />
+      <span id={`${id}-unit`} className="pe-3 text-xs text-[var(--report-muted)]">{suffix}</span>
+    </div>
+  </div>;
 }
 
 function PaybackScreen({ groupSize }: { groupSize: number | null }) {
@@ -282,48 +299,99 @@ function PaybackScreen({ groupSize }: { groupSize: number | null }) {
     incrementalDiscountRateBps: rates[3] ?? 0,
   } : null;
   const result = input ? calculatePayback(input) : null;
-  const example = result?.threshold === 38n && result.profitAtThreshold === 16_000n;
-  return <div className="pulse-stack">
-    <p className="leadership-note">Сценарный расчёт. Измеренный прирост появляется только при сопоставимой контрольной группе и наблюдаемых исходах.</p>
-    <form className="pulse-form" onSubmit={(event) => event.preventDefault()}>
-      <Field label="Размер группы" value={group} setValue={setGroup} suffix="человек" />
-      <Field label="Стоимость одного контакта" value={contact} setValue={setContact} suffix="₽" />
-      <Field label="Средний чек до скидки" value={check} setValue={setCheck} suffix="₽" />
-      <Field label="Маржа до скидки" value={margin} setValue={setMargin} suffix="%" />
-      <fieldset>
-        <legend>Скидка на одну покупку</legend>
-        <label><input type="radio" name="discount-kind" checked={kind === "absolute"} onChange={() => { setKind("absolute"); setDiscount("200"); }} /> Сумма, ₽</label>
-        <label><input type="radio" name="discount-kind" checked={kind === "percent"} onChange={() => { setKind("percent"); setDiscount("10"); }} /> Процент от чека</label>
-        <span className="pixel-field"><input aria-label={kind === "percent" ? "Процент скидки" : "Сумма скидки"} inputMode="decimal" value={discount} onChange={(event) => setDiscount(event.target.value)} /></span>
-      </fieldset>
-      {result && kind === "percent" && result.status !== "invalid" && <p className="leadership-note">Сумма скидки {formatKopecks(kopecksNumber(result.discountKopecks))}.</p>}
-      <p className="leadership-note">Допущения: фиксированные расходы {fixed} ₽, органический возврат {organic}%, скидка на него {qBase}%, на дополнительные покупки {qInc}%.</p>
-      <details>
-        <summary>Уточнить допущения</summary>
-        <div className="pulse-form">
-          <Field label="Фиксированные расходы" value={fixed} setValue={setFixed} suffix="₽" />
-          <Field label="Ожидаемая доля органических покупок" value={organic} setValue={setOrganic} suffix="%" />
-          <Field label="Доля применения скидки к органическим покупкам" value={qBase} setValue={setQBase} suffix="%" />
-          <Field label="Доля применения скидки к дополнительным покупкам" value={qInc} setValue={setQInc} suffix="%" />
+  return <div className="@container">
+    <div className="grid items-start gap-4 @3xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+      <form className="report-panel @container" aria-labelledby="payback-inputs" onSubmit={event => event.preventDefault()}>
+        <div className="panel-heading">
+          <h2 id="payback-inputs">Параметры кампании</h2>
+          <p>Результат обновляется при изменении параметров.</p>
         </div>
-      </details>
-    </form>
-    {!result && <p role="status">Проверьте числа: доли от 0 до 100, суммы не меньше нуля, размер группы — целое.</p>}
-    {result?.status === "invalid" && <ul>{result.errors.map((error) => <li key={error}>{error}</li>)}</ul>}
-    {result && result.status !== "invalid" && <div className="pulse-stack">
-      <div className="pulse-trio">
-        <div><span>Порог дополнительных покупок</span><strong>{result.threshold == null ? "Недостижим" : formatCount(Number(result.threshold))}</strong></div>
-        <div><span>Прибыль на пороге</span><strong>{result.profitAtThreshold == null ? "—" : signed(kopecksNumber(result.profitAtThreshold))}</strong></div>
-        <div><span>На одну покупку ниже</span><strong>{result.profitBelow == null ? "—" : signed(kopecksNumber(result.profitBelow))}</strong></div>
-      </div>
-      <p className="leadership-note">Контакты {formatKopecks(kopecksNumber(result.contactCost))}. Скидки на органические покупки {formatKopecks(kopecksNumber(result.organicDiscountCost))}. Вклад дополнительной покупки {formatKopecks(kopecksNumber(result.incrementalMargin))}.</p>
-      <p className="leadership-note">Без предложения ожидали {formatCount(rationalNumber(result.organicOrdersNumerator, result.organicOrdersDenominator))} покупок. Вместе с порогом {result.totalOrdersNumerator == null ? "—" : formatCount(rationalNumber(result.totalOrdersNumerator, result.totalOrdersDenominator))}. Нужный прирост {result.liftPp == null ? "—" : `${formatCount(result.liftPp)} п. п.`}.</p>
-      {result.exceedsGroup && <p className="leadership-note">Порог выше размера группы: при одной покупке на человека конверсия получилась бы выше 100%.</p>}
-      {result.status === "unreachable" && <p className="leadership-note">При таких расходах и вкладе покупки порог недостижим.</p>}
-      {result.status === "zero_cost" && <p className="leadership-note">Затраты нулевые, порог k = 0.</p>}
-      {example && <p className="leadership-note">Проверочный пример: 38 дополнительных покупок, при 37 результат −160 ₽, при 38 +160 ₽. Прогнозируемые покупки — 88 из 500, включая 50 органических. Прирост +7,6 п. п.</p>}
-      <Method>{result.notes.join(" ")} Методика {result.methodVersion}. Скидка вычитается один раз, маржа задана до скидки.</Method>
-    </div>}
+        <div className="grid items-end gap-4 @xs:grid-cols-2">
+          <PaybackField label="Размер группы" value={group} setValue={setGroup} suffix="человек" whole />
+          <PaybackField label="Стоимость одного контакта" value={contact} setValue={setContact} suffix="₽" />
+          <PaybackField label="Средний чек до скидки" value={check} setValue={setCheck} suffix="₽" />
+          <PaybackField label="Маржа до скидки" value={margin} setValue={setMargin} suffix="%" />
+        </div>
+        <fieldset className="grid min-w-0 gap-3 border-t border-[var(--report-border)] pt-3">
+          <legend className="pe-3 text-sm font-semibold">Скидка на одну покупку</legend>
+          <div className="grid gap-2 @xs:grid-cols-2">
+            <label className="pixel-field payback-option flex min-h-11 cursor-pointer items-center gap-2 px-3 py-2 text-sm">
+              <input type="radio" className="shrink-0 accent-[var(--report-accent-text)]" name="discount-kind"
+                checked={kind === "absolute"} onChange={() => { setKind("absolute"); setDiscount("200"); }} />
+              Сумма, ₽
+            </label>
+            <label className="pixel-field payback-option flex min-h-11 cursor-pointer items-center gap-2 px-3 py-2 text-sm">
+              <input type="radio" className="shrink-0 accent-[var(--report-accent-text)]" name="discount-kind"
+                checked={kind === "percent"} onChange={() => { setKind("percent"); setDiscount("10"); }} />
+              Процент от чека
+            </label>
+          </div>
+          <PaybackField label={kind === "percent" ? "Процент скидки" : "Сумма скидки"}
+            value={discount} setValue={setDiscount} suffix={kind === "percent" ? "%" : "₽"} />
+          {result && kind === "percent" && result.status !== "invalid" &&
+            <p className="leadership-note">На одну покупку {formatKopecks(kopecksNumber(result.discountKopecks))}.</p>}
+        </fieldset>
+        <details className="pulse-method border-t border-[var(--report-border)] pt-1">
+          <summary className="content-center">Уточнить допущения</summary>
+          <div className="grid items-end gap-4 pt-2 @xs:grid-cols-2">
+            <PaybackField label="Фиксированные расходы" value={fixed} setValue={setFixed} suffix="₽" />
+            <PaybackField label="Доля покупок без предложения" value={organic} setValue={setOrganic} suffix="%" />
+            <PaybackField label="Покупки без предложения со скидкой" value={qBase} setValue={setQBase} suffix="%" />
+            <PaybackField label="Дополнительные покупки со скидкой" value={qInc} setValue={setQInc} suffix="%" />
+          </div>
+        </details>
+      </form>
+      <section className="report-panel @container" aria-labelledby="payback-results">
+        <div className="panel-heading">
+          <h2 id="payback-results">Результат сценария</h2>
+        </div>
+        {!result && <p className="leadership-note" role="status">Проверьте поля. Размер группы должен быть целым числом, доли — от 0 до 100, суммы — не меньше нуля.</p>}
+        {result?.status === "invalid" && <ul className="grid gap-2 text-sm" role="status">{result.errors.map(error => <li key={error}>{error}</li>)}</ul>}
+        {result && result.status !== "invalid" && <>
+          <dl className="grid gap-4 text-sm tabular-nums">
+            <div className="pixel-field payback-hero grid gap-2 p-4">
+              <dt>Порог дополнительных покупок</dt>
+              <dd className="text-[var(--report-accent-text)]">
+                <output className="font-[family-name:var(--report-display)] text-[clamp(1.125rem,7cqi,2.5rem)] leading-tight font-semibold [overflow-wrap:anywhere]">
+                  {result.threshold == null ? "Недостижим" : formatCount(Number(result.threshold))}
+                </output>
+              </dd>
+            </div>
+            <div className="grid gap-3 @xs:grid-cols-2">
+              <div>
+                <dt className="text-[var(--report-muted)]">Прибыль на пороге</dt>
+                <dd className="mt-1 text-lg font-semibold">{result.profitAtThreshold == null ? "—" : signed(kopecksNumber(result.profitAtThreshold))}</dd>
+              </div>
+              <div>
+                <dt className="text-[var(--report-muted)]">На одну покупку ниже</dt>
+                <dd className="mt-1 text-lg font-semibold">{result.profitBelow == null ? "—" : signed(kopecksNumber(result.profitBelow))}</dd>
+              </div>
+            </div>
+          </dl>
+          <div className="grid gap-3 border-t border-[var(--report-border)] pt-3">
+            <h3 className="text-sm">Расходы и вклад покупки</h3>
+            <dl className="grid gap-2 text-sm tabular-nums">
+              {[
+                ["Контакты", formatKopecks(kopecksNumber(result.contactCost))],
+                ["Фиксированные расходы", formatKopecks(kopecksNumber(result.fixedCost))],
+                ["Скидки на покупки без предложения", formatKopecks(kopecksNumber(result.organicDiscountCost))],
+                ["Вклад дополнительной покупки", formatKopecks(kopecksNumber(result.incrementalMargin))],
+              ].map(([label, value]) => <div className="grid grid-cols-[minmax(0,1fr)_fit-content(50%)] items-baseline gap-3" key={label}>
+                <dt className="text-[var(--report-muted)]">{label}</dt>
+                <dd className="text-right font-semibold [overflow-wrap:anywhere]">{value}</dd>
+              </div>)}
+            </dl>
+          </div>
+          <div className="grid gap-2 border-t border-[var(--report-border)] pt-3">
+            <p className="leadership-note">Ожидаемые покупки без предложения — {formatCount(rationalNumber(result.organicOrdersNumerator, result.organicOrdersDenominator))}. Всего на пороге — {result.totalOrdersNumerator == null ? "—" : formatCount(rationalNumber(result.totalOrdersNumerator, result.totalOrdersDenominator))}. Нужный прирост — {result.liftPp == null ? "—" : `${formatCount(result.liftPp)} п. п.`}</p>
+            {result.exceedsGroup && <p className="leadership-note">Порог выше размера группы. В расчёте учитывается одна покупка на человека.</p>}
+            {result.status === "unreachable" && <p className="leadership-note">При этих расходах и вкладе покупки порог недостижим.</p>}
+            {result.status === "zero_cost" && <p className="leadership-note">При нулевых расходах дополнительные покупки для окупаемости не нужны.</p>}
+            <Method>{result.notes.join(" ")} Методика {result.methodVersion}.</Method>
+          </div>
+        </>}
+      </section>
+    </div>
   </div>;
 }
 
@@ -337,10 +405,10 @@ function PromoChart({ days, start, end }: { days: { day: string; salesKopecks: n
   const from = Math.max(0, days.findIndex((day) => day.day >= start));
   const endIndex = days.findIndex((day) => day.day >= end);
   const to = endIndex < 0 ? days.length - 1 : endIndex;
-  return <svg className="pulse-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Выручка по дням, период акции выделен">
+  return <div className="pulse-chart-frame"><svg className="pulse-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Выручка по дням, период акции выделен">
     <rect x={from * step} y="0" width={Math.max(0, (to - from) * step)} height={height} fill="var(--report-accent-soft)" />
     <polyline points={points} fill="none" stroke="var(--report-accent-text)" strokeWidth="2" />
-  </svg>;
+  </svg></div>;
 }
 
 function PromoScreen({ view, href, open }: { view: Extract<PulseView, { kind: "promo" }>; href: InsightsHref; open: (path: string) => void }) {
@@ -348,14 +416,18 @@ function PromoScreen({ view, href, open }: { view: Extract<PulseView, { kind: "p
   const [from, setFrom] = useState(report.event?.start ?? "2017-03-01");
   const [to, setTo] = useState(report.event ? report.windows.find((window) => window.key === "during")?.end ?? report.event.end : "2017-03-15");
   const during = report.windows.find((window) => window.key === "during");
+  const openScenario = (event: { preventDefault: () => void }) => {
+    event.preventDefault();
+    open(href({ section: "promo", scenario: "manual", from, to }));
+  };
   return <div className="pulse-stack">
     <Status value={report.availability} />
     <p className="leadership-note">{report.explanation}</p>
     {report.event && <p className="leadership-note">{report.event.name}. Источник: {report.event.source}. Область: {report.event.scopeLabel}. {report.controlReason}</p>}
-    <form className="pulse-form" onSubmit={(event) => { event.preventDefault(); open(href({ section: "promo", scenario: "manual", from, to })); }}>
+    <form className="pulse-form" onSubmit={openScenario}>
       <label className="pulse-field">Начало<span className="pixel-field"><input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></span></label>
       <label className="pulse-field">Окончание, включительно<span className="pixel-field"><input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></span></label>
-      <button type="submit" className="pulse-button">Открыть сценарий с указанными датами</button>
+      <button type="button" className="pulse-button" onClick={(event) => { if (event.detail > 0) event.currentTarget.blur(); openScenario(event); }}>Открыть сценарий с указанными датами</button>
     </form>
     {during && <PromoChart days={report.chart} start={during.start} end={during.end} />}
     {report.windows.length > 0 && <div className="pulse-trio">
@@ -397,6 +469,5 @@ export function PulseScreen({ view, href, open, groupSize }: {
     {view.kind === "weekdays" && view.report && <WeekdayScreen report={view.report} href={href} open={open} />}
     {view.kind === "outage" && <div className="pulse-stack"><Status value={view.report.availability} /><OutageList report={view.report} href={href} open={open} /><Method>{view.report.explanation}</Method></div>}
     {view.kind === "payback" && <PaybackScreen key={String(groupSize ?? view.groupSize ?? "example")} groupSize={groupSize ?? view.groupSize} />}
-    {view.kind === "promo" && <PromoScreen view={view} href={href} open={open} />}
   </div>;
 }

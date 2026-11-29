@@ -399,6 +399,7 @@ export function PrioritiesPanel({
           label="Сортировка"
           value={filters.sort}
           options={[
+            { id: "average_check", label: "Средний чек базового месяца" },
             { id: "pause", label: "Давность покупки" },
             { id: "frequency", label: "Изменение частоты" },
             { id: "spend", label: "Траты" },
@@ -465,7 +466,9 @@ export function PrioritiesPanel({
                 </td>
                 <td>
                   {money(row.baselineSpend)} → {money(row.currentSpend)}<br />
-                  Изменение: {signed((cents(row.currentSpend) - cents(row.baselineSpend)) / 100)}
+                  Изменение: {signed((cents(row.currentSpend) - cents(row.baselineSpend)) / 100)}<br />
+                  Средний чек в базе: <strong>{money(row.baselineAverageCheck)}</strong>
+                  {row.baselineAverageCheck != null && row.baselineFrequency === 1 && <small className="block text-[var(--report-muted)]">По одному чеку</small>}
                 </td>
                 <td className="priority-categories" title={row.droppedCategories.join(", ") || undefined}>
                   <span>{row.droppedCategories.join(", ") || "—"}</span>

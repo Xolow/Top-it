@@ -32,6 +32,9 @@ export function priorityRows(
         baselineFrequency: person.base,
         currentFrequency: person.now,
         baselineSpend,
+        baselineAverageCheck: person.base > 0 && person.baseline_spend != null
+          ? person.baseline_spend / person.base
+          : null,
         currentSpend: person.current_spend ?? person.total - baselineSpend,
         droppedCategories: [
           ...new Set(
@@ -48,6 +51,11 @@ export function priorityRows(
   filtered.sort((a, b) => {
     let order = 0;
     switch (filters.sort) {
+      case "average_check":
+        if (a.baselineAverageCheck == null && b.baselineAverageCheck != null) return 1;
+        if (b.baselineAverageCheck == null && a.baselineAverageCheck != null) return -1;
+        order = (b.baselineAverageCheck ?? 0) - (a.baselineAverageCheck ?? 0) || b.baselineSpend - a.baselineSpend;
+        break;
       case "pause":
         order = b.pause - a.pause;
         break;

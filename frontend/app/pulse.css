@@ -1,27 +1,119 @@
-.pulse-stack, .pulse-form, .pulse-signals, .pulse-links { display: grid; gap: .75rem; min-width: 0; }
-.pulse-hub { display: grid; gap: .85rem; }
-.pulse-links { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
-.pulse-links a { min-height: 2.75rem; padding: .7rem .8rem; border: 1px solid var(--report-border); }
-.pulse-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
-.pulse-trio > div, .pulse-signal {
-  display: grid; align-content: start; gap: .35rem; min-width: 0; padding: .9rem 1rem;
-  border: 1px solid var(--report-border); background: #fff;
+.pulse-stack, .pulse-form, .pulse-signals, .pulse-links { display: grid; gap: 12px; min-width: 0; }
+.pulse-hub { display: grid; gap: 16px; }
+.pulse-links { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pulse-control {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 0;
+  color: var(--menu-text);
+  font-size: .875rem;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  --frame-fill: var(--report-tint);
+  --frame-edge: var(--report-border);
 }
-.pulse-trio span, .pulse-signal p, .pulse-field span:last-child { color: var(--report-muted); font-size: .78rem; line-height: 1.4; }
-.pulse-trio strong { font-family: var(--report-display); font-size: 1.15rem; font-weight: 650; letter-spacing: -.03em; overflow-wrap: anywhere; }
-.pulse-status { font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--report-accent-text); }
+.pulse-control:hover { --frame-fill: var(--menu-hover); color: var(--menu-ink); text-decoration: none; }
+.pulse-control:active {
+  --frame-fill: var(--menu-accent);
+  --frame-edge: var(--menu-accent);
+  color: var(--menu-on-accent);
+}
+.pulse-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.pulse-trio > div, .pulse-signal {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px;
+  border: 0;
+  border-radius: 0;
+  --frame-fill: #fff;
+  --frame-edge: var(--report-border);
+}
+.pulse-trio span, .pulse-signal p, .pulse-field span:last-child { color: var(--report-muted); font-size: .75rem; line-height: 1.4; }
+.pulse-trio strong {
+  font-family: var(--report-display);
+  font-size: 1.15rem;
+  font-weight: 650;
+  letter-spacing: -.03em;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.pulse-signal h3 { font-family: var(--report-display); font-size: .95rem; font-weight: 650; letter-spacing: -.03em; line-height: 1.35; }
+.pulse-signal .report-link { min-height: 2.75rem; font-weight: 650; }
+.pulse-status { font-size: .75rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--report-accent-text); }
 .pulse-method { font-size: .84rem; line-height: 1.5; }
 .pulse-method summary { min-height: 2.75rem; cursor: pointer; font-weight: 700; }
 .pulse-form { grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); align-items: end; }
-.pulse-field { display: grid; gap: .35rem; min-width: 0; font-size: .84rem; font-weight: 650; }
+.pulse-field { display: grid; gap: 8px; min-width: 0; font-size: .84rem; font-weight: 650; }
 .pulse-field input, .pulse-form fieldset input[type="radio"] { accent-color: var(--report-accent-text); }
 .pulse-field input { width: 100%; min-height: 2.75rem; border: 0; background: transparent; font: inherit; font-weight: 500; }
-.pulse-form fieldset { display: grid; gap: .45rem; min-width: 0; margin: 0; padding: .8rem; border: 1px solid var(--report-border); }
-.pulse-form fieldset label { display: flex; gap: .45rem; align-items: center; min-height: 2.25rem; font-weight: 500; }
-.pulse-button { min-height: 2.75rem; padding: .6rem .9rem; border: 0; background: var(--report-accent-text); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
-.pulse-button:focus-visible, .pulse-field input:focus-visible, .pulse-links a:focus-visible { outline: 2px solid var(--report-accent-text); outline-offset: 2px; }
-.pulse-chart { width: 100%; height: auto; border: 1px solid var(--report-border); background: #fff; }
-.pulse-signal h3 { font-size: .95rem; }
+.pulse-form fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 16px;
+  border: 0;
+  border-radius: 0;
+  --frame-fill: #fff;
+  --frame-edge: var(--report-border);
+}
+.pulse-form fieldset label { display: flex; gap: 8px; align-items: center; min-height: 2.25rem; font-weight: 500; }
+.pulse-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  width: auto;
+  min-height: 2.75rem;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 0;
+  background: var(--menu-accent);
+  color: var(--menu-on-accent);
+  font: inherit;
+  font-size: .875rem;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  clip-path: var(--menu-pixel-shape);
+}
+.pulse-button:hover { background: #c4654a; color: var(--menu-on-accent); }
+.pulse-chart-frame { --frame-fill: #fff; --frame-edge: var(--report-border); }
+.pulse-chart { display: block; width: 100%; height: auto; background: transparent; clip-path: var(--frame-fill-shape); }
+.payback-field, .payback-hero { display: grid; }
+.payback-option { display: flex; --frame-edge: var(--report-border); }
+.payback-option:has(:checked), .payback-hero {
+  --frame-fill: var(--report-accent-soft);
+  --frame-edge: var(--menu-outline);
+}
+.payback-field:focus-within, .payback-option:focus-within { --frame-edge: var(--report-accent-text); }
+.payback-field:focus-within::after, .payback-option:focus-within::after { inset: 1px; }
+.report-shell a.pulse-control:focus,
+.report-shell button.pulse-button:focus,
+.report-shell .pulse-field input:focus,
+.report-shell .pulse-field input:focus-visible,
+.report-shell .pulse-form:focus-within {
+  outline: none;
+  box-shadow: none;
+}
+.report-shell a.pulse-control:focus-visible,
+.report-shell button.pulse-button:focus-visible {
+  outline: 2px solid var(--report-accent-text);
+  outline-offset: -4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pulse-control::after { transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1); }
+}
 @media (max-width: 48rem) {
-  .pulse-trio { grid-template-columns: 1fr; }
+  .pulse-trio, .pulse-links { grid-template-columns: 1fr; }
 }

@@ -92,6 +92,30 @@
 }
 .overview-frequency-chart figcaption span + span::before { background: var(--report-accent); }
 
+.hypothesis-preview-table {
+  display: none;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .78rem;
+  line-height: 1.3;
+}
+.hypothesis-preview-table :is(th, td) { padding: .2rem 0; text-align: start; }
+.hypothesis-preview-table :is(th, td):first-child { padding-inline-end: .5rem; }
+.hypothesis-preview-table :is(th, td):not(:first-child) { padding-inline-start: .5rem; text-align: end; white-space: nowrap; }
+.hypothesis-preview-table thead { border-bottom: 1px solid var(--report-border); color: var(--report-muted); }
+.hypothesis-preview-table thead th { font-size: .7rem; font-weight: 500; }
+.hypothesis-preview-table tbody th { font-weight: 500; }
+.hypothesis-preview-table tbody td { font-weight: 700; }
+.hypothesis-preview-table tbody td:nth-child(2) { color: var(--report-accent-text); }
+.hypothesis-preview-table tfoot { display: none; color: var(--report-muted); font-size: .72rem; }
+@container widget-body ((min-width: 30rem) and (min-height: 5.1rem)) or ((min-width: 14.25rem) and (min-height: 6.5rem)) {
+  .hypothesis-preview-summary { display: none; }
+  .hypothesis-preview-table { display: table; }
+}
+@container widget-body (min-height: 8rem) {
+  .hypothesis-preview-table tfoot { display: table-footer-group; }
+}
+
 .overview-revenue-daily, .overview-frequency-chart, .overview-line,
 .overview-stats > :is(.overview-s1, .overview-s2, .overview-s3, .overview-s4, .overview-s5, .overview-s6),
 .overview-summary > :is(.overview-s3, .overview-s4),

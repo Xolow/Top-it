@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { DataPulseLogo } from "./data-pulse-logo";
 import { PixelMenu } from "./pixel-menu";
-import { BasketChart, TrendChart, VisitChart, date, money } from "./charts";
+import { BasketChart, VisitChart, date, money } from "./charts";
 import { ACTIVE, RISK, SHORT, SegmentLabel } from "./customer-segment";
 import { DashboardSnow } from "./dashboard-snow";
 import { ComparisonInsights, HistoricalValidation, PrioritiesPanel, revenueFactors } from "./insights";
@@ -84,12 +84,6 @@ const changePercent = (value: number | null) => value == null ? "—" : changeFo
 const signedMoney = (value: number) => `${value > 0 ? "+" : ""}${money(value)}`;
 const days = (value: number | null | undefined) => value == null ? "—" : fmt.format(value) + " дн.";
 const isNegative = (p: Person) => p.now < p.base;
-const buyerText = (value: string) => value
-  .replaceAll("распределённое домохозяйство", "распределённого покупателя")
-  .replaceAll("подходящие домохозяйства", "подходящих покупателей")
-  .replaceAll("домохозяйств", "покупателей")
-  .replaceAll("домохозяйства", "покупателей");
-
 function State({ title, children, alert = false }: { title: string; children?: ReactNode; alert?: boolean }) {
   return <div className={`report-state${alert ? " report-state-alert" : ""}`} role={alert ? "alert" : undefined}>
     {alert ? <CircleAlert size={18} aria-hidden /> : <Search size={18} aria-hidden />}
@@ -323,7 +317,6 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
   const [query, setQuery] = useState("");
   const [segment, setSegment] = useState("");
   const [sort, setSort] = useState(sortOptions[0].key);
-  const [actionKey, setActionKey] = useState("pause_followup");
   const focusAfter = useRef("");
   const heading = useRef<HTMLHeadingElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
@@ -364,7 +357,6 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
   const riskPct = riskSummary?.share_of_vip_pct ?? (vipCount ? 100 * riskCount / vipCount : null);
   const activeCount = data.segments?.find(s => s.segment === ACTIVE)?.vip_households ?? segmentCounts.get(ACTIVE) ?? 0;
   const categories = [...(detail?.categories ?? [])].sort((a, b) => Math.max(b.last, b.prior ?? 0) - Math.max(a.last, a.prior ?? 0));
-  const action = data.actions.find(({ action_key }) => action_key === actionKey) ?? data.actions[0];
   const searchedId = query.trim().replace(/^#\s*/, "");
   const visible = data.people.filter(p => p.id.includes(searchedId) && (!segment || p.segment === segment))
     .sort(sortOptions.find(({ key }) => key === sort)?.compare ?? sortOptions[0].compare);
@@ -776,11 +768,6 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
         </div>
         {hasTrend && <FrequencyPreview trend={data.trend} />}
       </div>,
-      details: <section className="report-panel">
-        <Heading title="Частота покупок">Чеков на {isPerson ? "покупателя" : isClient ? "клиента" : "домохозяйство"} за неделю</Heading>
-        {hasTrend ? <><TrendChart trend={data.trend} /><Legend items={[["Активные VIP", "var(--chart-comparison)"], ["В зоне риска", "var(--report-accent)"]]} /></>
-          : <State title="Динамики за этот период нет" />}
-      </section>,
     }, {
       id: "basket", title: "Изменение корзины", defaultWidth: 4, minWidth: 3, defaultHeight: 168,
       content: <div className="overview-summary">
@@ -841,22 +828,11 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
       details: <SegmentComparison segments={data.segments} isClient={isClient} isPerson={isPerson} />,
     });
     if (data.hypotheses?.length) widgets.push({
-      id: "hypotheses", title: "Гипотезы об изменении покупок", defaultVisible: false, minWidth: 3,
-      content: <div className="overview-summary">
-        <dl className="overview-stats">
-          <div><dt>Гипотезы со сравнением</dt><dd>{data.hypotheses.filter(hypothesis => hypothesis.delta_pp != null).length}</dd></div>
-          <div className="overview-s1"><dt>С малой выборкой</dt><dd>{data.hypotheses.filter(hypothesis => hypothesis.small_sample).length}</dd></div>
-          {data.hypotheses.filter(hypothesis => hypothesis.delta_pp != null).slice(0, 3).map((hypothesis, index) => <div key={hypothesis.hypothesis_key} className={`overview-s${index + 2}`}>
-            <dt>{{
-              category_dropout: "Категория пропала",
-              lower_last_basket: "Чек меньше обычного",
-              stock_up_pause: "Пауза после закупки",
-            }[hypothesis.hypothesis_key] ?? hypothesis.hypothesis}</dt>
-            <dd>{fmt.format(hypothesis.delta_pp ?? 0)} п. п.</dd>
-          </div>)}
-        </dl>
-      </div>,
-      details: <Hypotheses data={data} />,
+      id: "hypotheses", title: hypothesesTitle, defaultVisible: false, minWidth: 3,
+      content: <HypothesesPreview results={data.hypotheses} />,
+      details: <RetentionContent data={data} href={insightsHref} navigate={navigate} />,
+      detailTitle: "План удержания",
+      detailSize: "wide",
     });
     return widgets;
   }
@@ -1022,26 +998,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
             </>
             : <State title="Приоритеты недоступны">Обновите публикацию командой make web-data.</State>)}
 
-          {tab.key === "retention" && <>
-            <Hypotheses data={data} />
-            <p><ReportLink navigate={navigate} to={href("payback")} section="leadership" target="heading" className="report-link">Рассчитать окупаемость контактов</ReportLink></p>
-            <div className="report-grid actions-grid">
-              <section className="report-panel"><Heading title="Действия для проверки" />
-                {data.actions.length ? <div className="report-actions">
-                  {data.actions.map(a => <button key={a.action_key} type="button" aria-pressed={a.action_key === action?.action_key}
-                    onClick={() => setActionKey(a.action_key)}>{a.intervention}<ArrowRight size={16} aria-hidden /></button>)}
-                </div> : <State title="В этом срезе нет действий" />}
-              </section>
-              {action && <section className="report-panel"><Heading title="Дизайн эксперимента" />
-                <dl className="action-details">{[
-                  ["Аудитория", action.target_group],
-                  ["Наблюдение", data.evidence[action.evidence_key] ?? "Результат сравнения доступен в публикации ClickHouse."],
-                  ["Метрика успеха", action.success_metric],
-                  ["Как измерять", action.measurement],
-                ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{isPerson ? buyerText(value) : value}</dd></div>)}</dl>
-              </section>}
-            </div>
-          </>}
+          {tab.key === "retention" && <RetentionContent data={data} href={insightsHref} navigate={navigate} />}
 
           </>}
         </div>
@@ -1050,41 +1007,222 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
   </div>;
 }
 
+const hypothesesTitle = "Гипотезы об изменении покупок";
 const hypothesisTitles = [
-  { key: "category_dropout", title: "Привычная категория исчезает из корзины" },
-  { key: "lower_last_basket", title: "Последний чек меньше обычного" },
-  { key: "stock_up_pause", title: "После крупной закупки наступает длинная пауза" },
+  {
+    key: "category_dropout",
+    title: "Пропала привычная категория",
+    shortTitle: "Пропала категория",
+    signal: "Категории нет в двух последних покупках.",
+    limitation: "Два последних чека охватывают короткую часть истории покупок.",
+    nextCheck: "Проверить, возвращается ли категория в корзину в следующих покупках.",
+  },
+  {
+    key: "lower_last_basket",
+    title: "Чек меньше обычного",
+    shortTitle: "Чек снизился",
+    signal: "Сумма последнего чека ниже средней по предыдущим покупкам.",
+    limitation: "По сумме одного чека нельзя определить, связано ли снижение со скидкой, составом корзины или объёмом покупки.",
+    nextCheck: "Проверить, повторяется ли снижение в следующих чеках.",
+  },
+  {
+    key: "stock_up_pause",
+    title: "Длинная пауза после закупки",
+    shortTitle: "Пауза после закупки",
+    signal: "После крупной закупки в категории была длинная пауза.",
+    limitation: "Длинная пауза уже учитывается при определении группы риска.",
+    nextCheck: "Сравнить паузы после крупных и обычных покупок на новых данных.",
+  },
 ];
 
+type HypothesisResult = NonNullable<DashboardSlice["hypotheses"]>[number];
+
+function HypothesesPreview({ results }: { results: HypothesisResult[] }) {
+  const rows = hypothesisTitles.map(hypothesis => ({
+    ...hypothesis,
+    result: results.find(result => result.hypothesis_key === hypothesis.key),
+  }));
+  const comparableCount = rows.filter(row => hypothesisDirection(row.result) != null).length;
+  const smallCount = rows.filter(row => row.result?.small_sample && hypothesisDirection(row.result) != null).length;
+
+  return <>
+    <dl className="overview-stats hypothesis-preview-summary">
+      <div><dt>Гипотезы со сравнением</dt><dd>{comparableCount}</dd></div>
+      {smallCount > 0 && <div><dt>С малой выборкой</dt><dd>{smallCount}</dd></div>}
+    </dl>
+    <table className="hypothesis-preview-table" aria-label="Доля покупателей с признаком">
+      <thead><tr><th scope="col">Признак</th><th scope="col">В зоне риска</th><th scope="col">Активные VIP</th></tr></thead>
+      <tbody>{rows.map(({ key, shortTitle, result }) => <tr key={key}>
+        <th scope="row">{shortTitle}</th>
+        <td>{percent(result?.risk_pct)}</td>
+        <td>{percent(result?.active_pct)}</td>
+      </tr>)}</tbody>
+      {smallCount > 0 && <tfoot><tr><td colSpan={3}>Гипотезы с малой выборкой: {smallCount}</td></tr></tfoot>}
+    </table>
+  </>;
+}
+
+function hypothesisDirection(result: HypothesisResult | undefined) {
+  if (!result || result.risk_total <= 0 || result.active_total <= 0) return null;
+  return Math.sign(result.risk_positive * result.active_total - result.active_positive * result.risk_total);
+}
+
+function HypothesisConclusion({ result, hypothesis }: {
+  result: HypothesisResult;
+  hypothesis: (typeof hypothesisTitles)[number];
+}) {
+  const { risk_positive, risk_total, active_positive, small_sample } = result;
+  const direction = hypothesisDirection(result);
+  const comparable = direction !== null;
+  const observed = !comparable ? "Для сравнения нужны участники в обеих группах." :
+    direction > 0 ? "Признак чаще встречался в группе риска." :
+    direction < 0 ? "Признак чаще встречался у активных VIP." :
+    "Доли в обеих группах одинаковы.";
+  const withoutSignal = risk_total - risk_positive;
+  const counterpoint = comparable && direction > 0 && active_positive > 0
+    ? `У активных VIP признак тоже встречался${withoutSignal > 0
+      ? `, а у ${fmt.format(withoutSignal)} из ${fmt.format(risk_total)} участников группы риска его не было`
+      : ""}.`
+    : "";
+  const conclusion = !comparable ? "Данных для вывода пока недостаточно." :
+    small_sample ? "Результат предварительный из-за малой выборки." :
+    direction > 0 ? "Наблюдение согласуется с гипотезой." :
+    "Гипотеза не получила поддержки в этом срезе.";
+
+  return <div className="grid gap-3 border-t border-[var(--report-border)] pt-3 text-sm">
+    <div className="grid gap-1">
+      <h4 className="font-semibold">Что говорят данные</h4>
+      <p>{observed}</p>
+      {comparable && <p className="text-[var(--report-muted)]">
+        {counterpoint && `${counterpoint} `}{hypothesis.limitation}
+      </p>}
+    </div>
+    <div className="grid gap-1">
+      <h4 className="font-semibold">Вывод</h4>
+      <p>{conclusion} {comparable && hypothesis.nextCheck}</p>
+    </div>
+  </div>;
+}
+
 function Hypotheses({ data }: { data: DashboardSlice }) {
-  return <section className="report-panel hypothesis-panel">
-    <Heading title="Гипотезы об изменении покупок">Доли {data.source === "Complete Journey 2.0" && data.comparison ? "покупателей" : data.analysis_unit === "client" ? "клиентов" : "домохозяйств"} с сигналом среди сопоставимых групп. Связь проверяется в эксперименте.</Heading>
-    <div className="hypothesis-grid">
+  return <section className="report-panel hypothesis-panel @container">
+    <Heading title={hypothesesTitle}>
+      Доли с каждым признаком среди VIP в зоне риска и активных VIP. Группы подобраны по исходной частоте покупок и тратам.
+    </Heading>
+    <div className="hypothesis-grid grid gap-4 @lg:grid-cols-2 @3xl:grid-cols-3">
       {hypothesisTitles.map(h => {
         const result = data.hypotheses?.find(item => item.hypothesis_key === h.key);
-        return <article key={h.key}><h3>{result?.hypothesis ?? h.title}</h3>
+        return <article key={h.key} className="grid min-w-0 content-start gap-4 p-4">
+          <div className="grid gap-1">
+            <h3 className="text-base">{h.title}</h3>
+            <p className="text-sm text-[var(--report-muted)]">{h.signal}</p>
+          </div>
           {result ? <>
-            <dl className="cohort-results">
+            <dl className="cohort-results grid gap-3 border-t border-[var(--report-border)] pt-3 text-sm tabular-nums">
               {[
-                { name: "В зоне риска", positive: result.risk_positive, total: result.risk_total, pct: result.risk_pct, eligible: result.risk_eligible, coverage: result.risk_coverage_pct },
-                { name: "Активные VIP", positive: result.active_positive, total: result.active_total, pct: result.active_pct, eligible: result.active_eligible, coverage: result.active_coverage_pct },
-              ].map(row => <div key={row.name}>
-                <dt>{row.name}</dt><dd>{row.positive} из {row.total} · {percent(row.pct)}</dd>
-                <dd className="cohort-bar" aria-hidden><i style={{ width: `${row.pct ?? 0}%` }} /></dd>
-                <dd className="cohort-coverage">В сравнении {row.total} из {row.eligible} подходящих · {percent(row.coverage)}</dd>
+                { name: "В зоне риска", positive: result.risk_positive, total: result.risk_total, pct: result.risk_pct, eligible: result.risk_eligible },
+                { name: "Активные VIP", positive: result.active_positive, total: result.active_total, pct: result.active_pct, eligible: result.active_eligible },
+              ].map(row => <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-1" key={row.name}>
+                <dt className="font-medium">{row.name}</dt>
+                <dd className="text-base font-bold">{percent(row.pct)}</dd>
+                {row.pct != null && <dd className="cohort-bar col-span-2" aria-hidden><i style={{ width: `${row.pct}%` }} /></dd>}
+                <dd className="col-span-2 text-xs text-[var(--report-muted)]">
+                  {row.total ? `${fmt.format(row.positive)} из ${fmt.format(row.total)} с признаком` : "Нет участников для сравнения"}
+                  {row.eligible > row.total && ` · всего подходило ${fmt.format(row.eligible)}`}
+                </dd>
               </div>)}
             </dl>
-            <p className="cohort-note">Разница {result.delta_pp == null ? "—" : `${fmt.format(result.delta_pp)} п. п.`}</p>
-            {!!result.small_sample && <p className="cohort-note"><CircleAlert size={14} aria-hidden /> Малая сопоставимая выборка</p>}
-            {(result.method || result.interpretation) && <dl className="hypothesis-explanation">
-              {result.method && <div><dt>Метод сравнения</dt><dd>{result.method}</dd></div>}
-              {result.interpretation && <div><dt>Интерпретация</dt><dd>{result.interpretation}</dd></div>}
-            </dl>}
-          </> : <p className="report-hint">{data.evidence[h.key] ?? "Данные по сопоставимым группам доступны в публикации ClickHouse."}</p>}
+            {!!result.small_sample && <p className="cohort-note flex items-start gap-2 text-xs">
+              <CircleAlert size={14} className="shrink-0" aria-hidden /> Малая сопоставимая выборка
+            </p>}
+            <HypothesisConclusion result={result} hypothesis={h} />
+          </> : <div className="grid gap-2 border-t border-[var(--report-border)] pt-3 text-sm">
+            <h4 className="font-semibold">Вывод</h4>
+            <p>Данных по сопоставимым группам пока нет.</p>
+          </div>}
         </article>;
       })}
     </div>
   </section>;
+}
+
+function RetentionContent({ data, href, navigate }: { data: DashboardSlice; href: InsightsHref; navigate: Navigate }) {
+  return <>
+    <Hypotheses data={data} />
+    <RetentionPlan data={data} href={href} />
+    <p><ReportLink navigate={navigate} to={href({ section: "payback" })} section="leadership" target="heading" className="report-link">
+      Рассчитать окупаемость контактов
+    </ReportLink></p>
+  </>;
+}
+
+function RetentionPlan({ data, href }: { data: DashboardSlice; href: InsightsHref }) {
+  const validation = data.validation;
+  return <>
+    <section className="report-panel @container">
+      <div className="report-panel-row">
+        <Heading title="Кого удерживать в первую очередь">
+          Среди VIP в зоне риска выше приоритет у покупателей с большим средним чеком базового периода. При равном чеке выше покупатели с большими тратами за тот же период.
+        </Heading>
+        <Link className="report-link" href={href({ section: "priorities", strategy: "rfm", sort: "average_check", q: null })}>
+          Открыть приоритеты по среднему чеку →
+        </Link>
+      </div>
+      <p className="report-hint max-w-[75ch]">
+        Средний чек — траты за период, делённые на число чеков. Он показывает ценность одной покупки.
+        LTV оценивает вклад клиента за весь срок отношений. Для такой оценки нужны более длинная история, частота покупок и маржа.
+      </p>
+      <p className="report-hint max-w-[75ch]">
+        Один крупный чек может оказаться разовой покупкой. У частых покупателей с небольшим чеком суммарные траты за месяц могут быть выше.
+      </p>
+      <div className="border-t border-[var(--report-border)] pt-4">
+        <h3 className="mb-3">Что проверить в удержании</h3>
+        {data.actions?.length ? <div className="grid gap-3 @3xl:grid-cols-3">
+          {data.actions.map(action => {
+            const evidence = data.hypotheses?.find(result => result.hypothesis_key === action.evidence_key);
+            const direction = hypothesisDirection(evidence);
+            const status = direction == null ? "Сначала собрать данные для сравнения" :
+              evidence?.small_sample ? "Сначала проверить на большей выборке" :
+              direction > 0 ? "Кандидат для контрольного теста" : "Сначала перепроверить гипотезу";
+            return <article key={action.action_key} className="pixel-field px-4 py-4 [--frame-edge:var(--report-border)] [--frame-fill:var(--report-tint)]">
+              <h4 className="text-sm font-semibold">{action.intervention}</h4>
+              <p className="mt-2 text-xs font-semibold text-[var(--report-accent-text)]">{status}</p>
+              <dl className="mt-3 grid gap-3 text-sm">
+                <div><dt className="font-semibold">Кому</dt><dd>{action.target_group}</dd></div>
+                {evidence && direction != null && <div>
+                  <dt className="font-semibold">Наблюдение</dt>
+                  <dd>В зоне риска {fmt.format(evidence.risk_positive)} из {fmt.format(evidence.risk_total)} с признаком. У активных VIP {fmt.format(evidence.active_positive)} из {fmt.format(evidence.active_total)}.</dd>
+                </div>}
+                <div><dt className="font-semibold">Метрика теста</dt><dd>{action.success_metric}</dd></div>
+                {action.measurement && <div><dt className="font-semibold">Как измерить</dt><dd>{action.measurement}</dd></div>}
+              </dl>
+            </article>;
+          })}
+        </div> : <p className="report-hint">Для этого среза нет опубликованных сценариев удержания.</p>}
+      </div>
+    </section>
+    <section className="report-panel @container">
+      <Heading title="Что позволяет короткий период наблюдений">
+        Срез на {showDate(data.day)}
+      </Heading>
+      <div className="grid gap-4 text-sm @xl:grid-cols-2">
+        <div className="grid content-start gap-2">
+          <h3>Что видно в данных</h3>
+          <p>В рамках доступных чеков можно посчитать траты, средний чек, частоту покупок и доли наблюдаемых признаков в сопоставимых группах.</p>
+        </div>
+        <div className="grid content-start gap-2">
+          <h3>Что требует оговорок</h3>
+          <p>Один срез даёт предварительную оценку. Для вывода об устойчивом оттоке, сезонности или LTV нужна более длинная история. Эффект предложения оценивают в тесте с контрольной группой.</p>
+        </div>
+      </div>
+      <p className="report-hint max-w-[75ch]">
+        {validation?.available
+          ? `Для этого среза доступны 28 дней последующего наблюдения (${showDate(validation.from)} — ${showDate(validation.through)}).`
+          : validation?.reason || "Для этого среза нет полного 28-дневного наблюдения после даты отбора."}
+        {" "}<Link className="report-link" href={href({ section: "validation" })}>Открыть историческую проверку →</Link>
+      </p>
+    </section>
+  </>;
 }
 
 function LastBasket({ detail }: { detail: Detail }) {

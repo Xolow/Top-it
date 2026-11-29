@@ -1,6 +1,6 @@
 import type { InsightsFilters, PrioritySort } from "./insights-types";
 
-const sorts = new Set<string>(["id", "pause", "frequency", "spend", "categories"]);
+const sorts = new Set<string>(["id", "pause", "frequency", "spend", "categories", "average_check"]);
 
 export function readInsightsFilters(search: Pick<URLSearchParams, "get">): InsightsFilters {
   const store = search.get("store") ?? "";
@@ -12,6 +12,6 @@ export function readInsightsFilters(search: Pick<URLSearchParams, "get">): Insig
     goal: search.get("goal") === "no_purchase" ? "no_purchase" : "lower_frequency",
     strategy: search.get("strategy") === "recency" ? "recency" : "rfm",
     q: (search.get("q") ?? "").trim().replace(/^#\s*/, "").slice(0, 24),
-    sort: sorts.has(sort) ? sort as PrioritySort : "pause",
+    sort: sorts.has(sort) ? sort as PrioritySort : "average_check",
   };
 }

@@ -8,6 +8,8 @@ export type OverviewWidget = {
   title: string;
   content: ReactNode;
   details?: ReactNode;
+  detailTitle?: string;
+  detailSize?: "wide";
   defaultVisible?: boolean;
   defaultWidth?: number;
   defaultHeight?: number;
@@ -366,7 +368,10 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
   useEffect(() => {
     const panel = dialog.current;
     if (!panel) return;
-    if (selected && !panel.open) panel.showModal();
+    if (selected && !panel.open) {
+      panel.showModal();
+      panel.scrollTop = 0;
+    }
     if (!selected && panel.open) panel.close();
   }, [selected]);
 
@@ -534,7 +539,8 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
         </section>;
       })}
     </div>
-    <dialog ref={dialog} className="widget-detail" aria-labelledby="widget-detail-title" onClose={() => setDetailId(undefined)}
+    <dialog ref={dialog} className="widget-detail" data-detail-size={selected?.detailSize}
+      aria-labelledby="widget-detail-title" onClose={() => setDetailId(undefined)}
       onClick={event => {
         if (event.currentTarget !== event.target) return;
         const bounds = event.currentTarget.getBoundingClientRect();
@@ -542,7 +548,7 @@ export function WidgetBoard({ widgets }: { widgets: OverviewWidget[] }) {
       }}>
       {selected && <>
         <header className="widget-detail-header">
-          <strong id="widget-detail-title">{selected.title}</strong>
+          <strong id="widget-detail-title">{selected.detailTitle ?? selected.title}</strong>
           <button type="button" className="widget-detail-control" aria-label="Закрыть подробности" onClick={() => dialog.current?.close()}>
             <X size={20} aria-hidden />
           </button>

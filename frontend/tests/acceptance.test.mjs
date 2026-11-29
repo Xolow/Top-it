@@ -361,6 +361,89 @@ test("Мобильная вёрстка, крупный текст и перех
   }
 });
 
+test("Выводы по гипотезам меняются вместе с данными среза", async () => {
+  const sample = active.hypotheses?.find(row => row.hypothesis_key === "lower_last_basket");
+  assert.ok(sample?.risk_total && sample.active_total);
+  await offlineBrowser(375, async page => {
+    await page.goto(route("retention"));
+    const panel = page.locator(".hypothesis-panel");
+    await seen(panel.getByRole("heading", { name: "Гипотезы об изменении покупок" }));
+    const card = panel.getByRole("article").filter({ has: page.getByRole("heading", { name: "Чек меньше обычного", exact: true }) });
+    for (const group of ["risk", "active"]) {
+      await seen(card.getByText(formatCount(sample[group + "_pct"]) + "%", { exact: true }));
+      await seen(card.getByText(`${formatCount(sample[group + "_positive"])} из ${formatCount(sample[group + "_total"])} с признаком`, { exact: false }));
+    }
+    await seen(card.getByRole("heading", { name: "Что говорят данные" }));
+    await seen(card.getByRole("heading", { name: "Вывод" }));
+    await seen(card.getByText(/Наблюдение согласуется с гипотезой/));
+    const pause = panel.getByRole("article").filter({ has: page.getByRole("heading", { name: "Длинная пауза после закупки" }) });
+    await seen(pause.getByText(/Результат предварительный из-за малой выборки/));
+    await seen(pause.getByText(/Длинная пауза уже учитывается при определении группы риска/));
+    assert.doesNotMatch(await panel.innerText(), /Интерпретация|Разница|п\. п\./);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await page.goto(route("retention", "2017-10-31"));
+    await seen(card.getByText("Доли в обеих группах одинаковы."));
+    const category = panel.getByRole("article").filter({ has: page.getByRole("heading", { name: "Пропала привычная категория" }) });
+    await seen(category.getByText("Признак чаще встречался у активных VIP."));
+    await seen(category.getByText(/Гипотеза не получила поддержки/));
+    await seen(page.getByText(/Для этого среза доступны 28 дней последующего наблюдения/));
+  });
+});
+
+test("План удержания связывает наблюдения, сценарии и приоритет по среднему чеку", async () => {
+  await offlineBrowser(390, async page => {
+    await page.goto(route("retention", "2017-11-30"));
+    await seen(page.getByRole("heading", { name: "Что позволяет короткий период наблюдений" }));
+    await seen(page.getByText(/Нет наблюдений за все 28 дней после среза/));
+    await seen(page.getByText("Кандидат для контрольного теста").first());
+    await seen(page.getByText("Сначала проверить на большей выборке"));
+    const experiment = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "Предложить дополняющие товары к привычной корзине" }) });
+    await seen(experiment.getByText(/42 из 60 с признаком\. У активных VIP 35 из 60/));
+    await seen(experiment.getByText("Чистая выручка на распределённое домохозяйство за 28 дней"));
+
+    await page.getByRole("link", { name: /Открыть приоритеты по среднему чеку/ }).click();
+    await page.waitForURL(url => url.searchParams.get("sort") === "average_check");
+    const table = page.getByRole("table", { name: "Приоритетные покупатели" });
+    const expected = active.people
+      .filter(person => person.segment === "VIP в зоне риска" && person.base && person.baseline_spend != null)
+      .sort((a, b) => b.baseline_spend / b.base - a.baseline_spend / a.base || b.baseline_spend - a.baseline_spend);
+    const first = table.locator("tbody tr").first();
+    await seen(first.getByRole("rowheader", { name: "#" + expected[0].id }));
+    await seen(first.getByText(/Средний чек в базе/));
+    const download = await page.getByRole("link", { name: "Скачать CSV" }).getAttribute("href");
+    const response = await page.request.get(new URL(download, origin).href);
+    assert.equal(response.status(), 200);
+    const csv = (await response.text()).split("\r\n");
+    assert.match(csv[10], /Средний чек в базовом месяце/);
+    assert.ok(csv[11].startsWith(`"${expected[0].id}";`));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  });
+});
+
+test("Окупаемость: адаптивная форма и пересчёт сценария", async () => {
+  await offlineBrowser(1280, async page => {
+    await page.goto(route("payback"));
+    const form = page.getByRole("form", { name: "Параметры кампании" });
+    const results = page.getByRole("region", { name: "Результат сценария" });
+    const group = form.getByRole("textbox", { name: "Размер группы" });
+    await seen(group);
+    await seen(results.getByText("38", { exact: true }));
+    assert.ok(await group.evaluate(input => parseFloat(getComputedStyle(input).paddingLeft) >= 12));
+    assert.ok((await results.boundingBox()).x > (await form.boundingBox()).x);
+    await form.getByRole("radio", { name: "Сумма, ₽" }).focus();
+    await page.keyboard.press("ArrowRight");
+    assert.ok(await form.getByRole("radio", { name: "Процент от чека" }).isChecked());
+    await form.getByRole("textbox", { name: "Процент скидки" }).fill("5");
+    await seen(results.getByText("27", { exact: true }));
+    await form.getByText("Уточнить допущения", { exact: true }).click();
+    await form.getByRole("textbox", { name: "Фиксированные расходы" }).fill("2000");
+    await seen(results.getByText("31", { exact: true }));
+    await page.setViewportSize({ width: 375, height: 900 });
+    assert.ok((await results.boundingBox()).y > (await form.boundingBox()).y);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  });
+});
+
 test("Отсутствующая и повреждённая публикация восстанавливается", async () => {
   await rm(file);
   try {
@@ -528,6 +611,7 @@ test("Историческая проверка, приоритеты и вос�
   await offlineBrowser(1440, async page => {
     await page.goto(route("overview", april.day));
     assert.equal(await page.getByRole("group", { name: "Группа покупателей" }).count(), 0);
+    await seen(page.getByRole("heading", { name: "Что повлияло на выручку" }));
     await page.getByRole("button", { name: "Подробности: Что изменило выручку" }).click();
     const explanation = page.locator("section").filter({ has: page.getByRole("heading", { name: "Что изменило выручку" }) });
     await seen(explanation.getByText(/\+1,50%/));
@@ -625,6 +709,38 @@ test("Историческая проверка, приоритеты и вос�
     const cents = amounts.map(amount => Math.round(Number(amount.replace(/[\s₽]/g, "").replace(",", ".")) * 100));
     assert.equal(cents.length, 4);
     assert.equal(cents[0] + cents[1] + cents[2], cents[3], "Отображаемые вклады сходятся до копейки");
+  });
+});
+
+test("Виджет гипотез показывает сравнение и открывает полный план удержания", async () => {
+  await offlineBrowser(1440, async page => {
+    const title = "Гипотезы об изменении покупок";
+    await page.goto(route("overview", "2017-11-30"));
+    await page.getByRole("button", { name: "Добавить виджет" }).click();
+    await page.getByRole("switch", { name: title, exact: true }).click();
+    await page.getByRole("button", { name: "Готово", exact: true }).click();
+    const widget = page.getByRole("region", { name: title, exact: true });
+    const preview = widget.getByRole("table", { name: "Доля покупателей с признаком" });
+    await seen(preview);
+    const basket = preview.getByRole("row", { name: /Чек снизился/ });
+    assert.deepEqual(await basket.getByRole("cell").allTextContents(), ["70%", "58,3%"]);
+    const opener = widget.getByRole("button", { name: "Подробности: " + title });
+    await opener.click();
+    const dialog = page.getByRole("dialog", { name: "План удержания" });
+    await seen(dialog.getByRole("heading", { name: title, exact: true }));
+    await seen(dialog.getByRole("heading", { name: "Кого удерживать в первую очередь" }));
+    await seen(dialog.getByRole("heading", { name: "Что позволяет короткий период наблюдений" }));
+    const details = await dialog.locator(".widget-detail-body > section").allTextContents();
+    assert.equal(details.length, 3);
+    await page.setViewportSize({ width: 375, height: 840 });
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    await page.keyboard.press("Escape");
+    assert.equal(await dialog.isVisible(), false);
+    assert.ok(await opener.evaluate(button => document.activeElement === button));
+    await seen(preview);
+    await nav(page, "Удержание").click();
+    await seen(page.getByRole("heading", { name: "Кого удерживать в первую очередь" }));
+    assert.deepEqual(await page.locator(".report-content > section").allTextContents(), details);
   });
 });
 
@@ -834,7 +950,7 @@ test("Виджеты обзора: компактная сетка, границ
   });
 });
 
-test("Сводка руководителя: вклад в выручку, карта, цель и фильтры", async () => {
+test("Сводка руководителя: вклад в выручку, карта и сводка для совещания", async () => {
   const april = activeSlices.find(slice => slice.day === "2017-04-30");
   assert.ok(april?.comparison);
   const { baseline, current } = april.comparison;
@@ -846,6 +962,7 @@ test("Сводка руководителя: вклад в выручку, ка�
     assert.equal(new URL(page.url()).searchParams.get("date"), april.day);
     assert.equal(new URL(page.url()).searchParams.has("cohort"), false);
     assert.equal(await page.getByRole("group", { name: "Группа покупателей" }).count(), 0);
+    assert.equal(await page.getByText("Калькулятор цели", { exact: true }).count(), 0);
     await seen(page.getByText(/выручка в день — на \+1,5/));
     await seen(page.getByRole("link", { name: "Магазин №31862 · Молочные смеси для младенцев", exact: true }));
 
@@ -890,18 +1007,18 @@ test("Сводка руководителя: вклад в выручку, ка�
     await page.goBack();
     await page.goBack();
 
-    await page.getByText("Калькулятор цели", { exact: true }).click();
-    await page.getByLabel("Цель выручки в день, ₽").fill("800000");
-    const extra = Math.ceil(800000 / (current.sales / current.purchases) - current.purchases / 30);
-    await seen(page.getByText("Дополнительно нужно " + extra + " чеков в день"));
     await page.getByText("Сводка для совещания", { exact: true }).click();
-    const meeting = page.locator(".leadership-extra-content pre");
-    assert.match(await meeting.innerText(), /март 2017.*апрель 2017/);
+    const meeting = page.getByRole("region", { name: "Сводка для совещания" });
+    await seen(meeting.getByRole("heading", { name: "Ключевые показатели" }));
+    await seen(meeting.getByRole("heading", { name: "Что проверить" }));
+    await seen(meeting.getByText(/март 2017.*апрель 2017/));
+    await seen(meeting.getByText("Все магазины · Все категории"));
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    await page.getByRole("button", { name: "Скопировать сводку" }).click();
-    await seen(page.getByText("Сводка скопирована", { exact: true }));
-    const clipboard = await page.evaluate(() => navigator.clipboard.readText());
-    assert.equal(clipboard.replace(/\r\n/g, "\n"), await meeting.innerText());
+    await meeting.getByRole("button", { name: "Скопировать сводку" }).click();
+    await seen(meeting.getByText("Сводка скопирована", { exact: true }));
+    const clipboard = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n");
+    assert.match(clipboard, /^Сводка для совещания · DATA PULSE\n.*март 2017.*апрель 2017.*\nВсе магазины · Все категории\n\nКлючевые показатели\n/);
+    assert.match(clipboard, /\n• Выручка в день — [^\n]+\n\nЧто проверить\n.*Магазин №31862/);
 
     await page.setViewportSize({ width: 390, height: 840 });
     await page.evaluate(() => { document.documentElement.style.fontSize = "150%"; });
@@ -945,6 +1062,10 @@ test("Фильтры сводки: поиск, клавиатура и сбро�
     await page.waitForURL(url => url.searchParams.get("category") === "Молочные смеси для младенцев");
     assert.match(await category.inputValue(), /Молочные смеси для младенцев/);
     assert.equal(new URL(page.url()).searchParams.get("date"), "2017-04-30");
+    await page.getByText("Сводка для совещания", { exact: true }).click();
+    const meeting = page.getByRole("region", { name: "Сводка для совещания" });
+    await seen(meeting.getByText("Магазин №31862 · Молочные смеси для младенцев"));
+    await seen(meeting.getByText("Выручка в день", { exact: true }));
     await page.getByRole("button", { name: "Сбросить категорию" }).click();
     await page.waitForURL(url => !url.searchParams.has("category") && url.searchParams.get("store") === "31862");
     await page.getByRole("button", { name: "Сбросить магазин" }).click();

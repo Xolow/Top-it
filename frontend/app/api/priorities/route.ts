@@ -49,6 +49,7 @@ export async function GET(request: Request) {
       "Траты в базовом месяце, ₽",
       "Траты в текущем месяце, ₽",
       "Выпавшие категории",
+      "Средний чек в базовом месяце, ₽",
     ];
     const values = rows.map((row) => [
       row.id,
@@ -59,6 +60,7 @@ export async function GET(request: Request) {
       row.baselineSpend,
       row.currentSpend,
       row.droppedCategories.join(", "),
+      row.baselineAverageCheck == null ? "" : Math.round(row.baselineAverageCheck * 100) / 100,
     ]);
     const filename = `priorities-${date}.${format}`;
     const disposition = `attachment; filename="${filename}"`;

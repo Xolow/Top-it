@@ -141,12 +141,9 @@ export function compareText(a: string, b: string) {
 }
 
 export const PULSE_SECTIONS = [
-  { key: "substitutions", title: "Карта замен", description: "Какие категории появились у покупателей, которые перестали брать выбранную" },
   { key: "flow", title: "Переток покупателей", description: "Куда уходят покупатели точки, которых больше не видно в ней" },
-  { key: "weekdays", title: "Одинаковые дни недели", description: "Изменение продаж с поправкой на состав понедельников, суббот и других дней" },
   { key: "outage", title: "Сбой в точке или категории", description: "Локальное выпадение категории на фоне истории точки и других магазинов" },
   { key: "payback", title: "Окупаемость удержания", description: "Сколько дополнительных покупок нужно, чтобы окупить контакты и скидки" },
-  { key: "promo", title: "Динамика после акции", description: "Что произошло во время акции и сохранилось ли после её окончания" },
 ] as const;
 
 export const PULSE_KEYS = new Set<string>(PULSE_SECTIONS.map((item) => item.key));

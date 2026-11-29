@@ -3,7 +3,7 @@ import { AnalyticsUnavailable, buyerEvidence, leadershipReport, openPublishedAna
 import { readInsightsFilters } from "../data/insights-filters";
 import { priorityRows } from "../data/priorities";
 import { PULSE_KEYS } from "../data/pulse/contract.ts";
-import { buildContext, loadPulse, topCategory, topStore } from "../data/pulse/load.ts";
+import { buildContext, loadPulse, topStore } from "../data/pulse/load.ts";
 import { readPulseQuery, type PulseView } from "../data/pulse/view.ts";
 import { defaultHousehold, readSnapshots } from "../data/snapshots";
 import type { ValidationRow } from "../data/insights-types";
@@ -34,6 +34,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
     if (typeof value === "string") params.set(name, value);
   }
   const section = params.get("section") ?? "overview";
+  if (section === "substitutions" || section === "weekdays" || section === "promo") {
+    params.set("section", "leadership");
+    redirect(`/?${params}`);
+  }
   const snapshot = slices.find(({ day }) => day === params.get("date")) ?? slices[0];
   if (!snapshot) return (
     <main className="mx-auto max-w-xl p-8" role="alert">
@@ -53,23 +57,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
     filters.store = "";
     filters.category = "";
   }
-  if (snapshot.comparison && ((section === "substitutions" && !filters.category) || (section === "flow" && !filters.store))) {
+  if (snapshot.comparison && section === "flow" && !filters.store) {
     const opened = await openPublishedAnalytics(snapshot, snapshotPath);
     if (opened) {
       const { baseline_start, current_start } = snapshot.comparison;
-      if (section === "substitutions" && !filters.category) {
-        const category = topCategory(opened.database, baseline_start, current_start, filters.store);
-        if (category) {
-          params.set("category", category);
-          redirect(`/?${params}`);
-        }
-      }
-      if (section === "flow" && !filters.store) {
-        const store = topStore(opened.database, baseline_start, current_start);
-        if (store) {
-          params.set("store", store);
-          redirect(`/?${params}`);
-        }
+      const store = topStore(opened.database, baseline_start, current_start);
+      if (store) {
+        params.set("store", store);
+        redirect(`/?${params}`);
       }
     }
   }
