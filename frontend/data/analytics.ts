@@ -89,6 +89,10 @@ async function unpack(path: string, run: string): Promise<Db> {
   }
 }
 
+export async function openPublishedAnalytics(snapshot: Slice, snapshotPath?: string) {
+  return publishedAnalytics(snapshot, snapshotPath);
+}
+
 async function publishedAnalytics(snapshot: Slice, snapshotPath?: string): Promise<Db | undefined> {
   const run = snapshot.run_id;
   if (!snapshot.validation || !snapshotPath || !run || !/^[a-f\d]{64}$/.test(run)) return undefined;

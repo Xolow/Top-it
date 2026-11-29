@@ -1,15 +1,19 @@
 import { Dashboard } from "../components/dashboard";
-import { AnalyticsUnavailable, buyerEvidence, leadershipReport, overviewReport, scopedPriorityIds } from "../data/analytics";
+import { AnalyticsUnavailable, buyerEvidence, leadershipReport, openPublishedAnalytics, overviewReport, scopedPriorityIds } from "../data/analytics";
 import { readInsightsFilters } from "../data/insights-filters";
 import { priorityRows } from "../data/priorities";
+import { PULSE_KEYS } from "../data/pulse/contract.ts";
+import { buildContext, loadPulse, topCategory, topStore } from "../data/pulse/load.ts";
+import { readPulseQuery, type PulseView } from "../data/pulse/view.ts";
 import { defaultHousehold, readSnapshots } from "../data/snapshots";
 import type { ValidationRow } from "../data/insights-types";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 type Filters = Record<string, string | string[] | undefined>;
-const reportSections = new Set(["leadership", "priorities", "retention", "validation"]);
+const reportSections = new Set(["leadership", "priorities", "retention", "validation", ...PULSE_KEYS]);
 
 export default async function Page({ searchParams }: { searchParams: Promise<Filters> }) {
   const [search, { slices, snapshotPath, snapshotError }] = await Promise.all([searchParams, readSnapshots()]);
@@ -37,6 +41,26 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
     filters.store = "";
     filters.category = "";
   }
+  if (snapshot.comparison && ((section === "substitutions" && !filters.category) || (section === "flow" && !filters.store))) {
+    const opened = await openPublishedAnalytics(snapshot, snapshotPath);
+    if (opened) {
+      const { baseline_start, current_start } = snapshot.comparison;
+      if (section === "substitutions" && !filters.category) {
+        const category = topCategory(opened.database, baseline_start, current_start, filters.store);
+        if (category) {
+          params.set("category", category);
+          redirect(`/?${params}`);
+        }
+      }
+      if (section === "flow" && !filters.store) {
+        const store = topStore(opened.database, baseline_start, current_start);
+        if (store) {
+          params.set("store", store);
+          redirect(`/?${params}`);
+        }
+      }
+    }
+  }
   const compatible = slices.filter(slice => slice.source === snapshot.source && slice.analysis_unit === snapshot.analysis_unit);
   const requestedId = params.get("client") || undefined;
   const selected = includesPeople
@@ -52,15 +76,29 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
     return [{ day: slice.day, from, through, available, reason, rfm, recency }];
   }) : [];
 
-  const [overview, leadership, evidence, priorities] = await Promise.all([
+  const wantsLeadership = section === "leadership" || PULSE_KEYS.has(section);
+  const wantsPulse = wantsLeadership;
+  const [overview, leadership, evidence, priorities, pulse] = await Promise.all([
     section === "overview" ? overviewReport(snapshot, snapshotPath) : undefined,
-    section === "leadership" ? leadershipReport(snapshot, snapshotPath, filters) : undefined,
+    wantsLeadership ? leadershipReport(snapshot, snapshotPath, filters) : undefined,
     shouldReadEvidence ? buyerEvidence(snapshot, snapshotPath, filters, evidenceId, params.get("receipt") ?? undefined) : undefined,
     section === "priorities" && snapshot.validation
       ? scopedPriorityIds(snapshot, snapshotPath, filters)
         .then(ids => priorityRows(snapshot, filters, ids))
         .catch(error => { if (!(error instanceof AnalyticsUnavailable)) throw error; return undefined; })
       : undefined,
+    (async (): Promise<PulseView | undefined> => {
+      if (!wantsPulse) return undefined;
+      if (!snapshot.comparison) {
+        return { kind: "unavailable", availability: "publication_unavailable", explanation: "Для разбора нужна публикация соседних месяцев." };
+      }
+      const opened = await openPublishedAnalytics(snapshot, snapshotPath);
+      const context = buildContext(snapshot, filters.store, filters.category);
+      if (!opened || !context) {
+        return { kind: "unavailable", availability: "publication_unavailable", explanation: "Архив чеков этой публикации не открылся. Обновите снимок командой make web-data." };
+      }
+      return loadPulse(opened.database, context, PULSE_KEYS.has(section) ? section : "leadership", readPulseQuery(params));
+    })(),
   ]);
 
   const detail = selected && !evidence ? details[selected.id] : undefined;
@@ -74,6 +112,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
       dates={compatible.map(({ day }) => day)}
       comparisons={Object.fromEntries(compatible.flatMap(slice => slice.comparison ? [[slice.day, slice.comparison]] : []))}
       initialSection={section} filters={filters} overview={overview} leadership={leadership} evidence={evidence}
-      validationRows={validationRows} priorities={priorities} />
+      validationRows={validationRows} priorities={priorities} pulse={pulse} />
   );
 }

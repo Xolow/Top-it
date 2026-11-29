@@ -1,0 +1,27 @@
+.pulse-stack, .pulse-form, .pulse-signals, .pulse-links { display: grid; gap: .75rem; min-width: 0; }
+.pulse-hub { display: grid; gap: .85rem; }
+.pulse-links { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
+.pulse-links a { min-height: 2.75rem; padding: .7rem .8rem; border: 1px solid var(--report-border); }
+.pulse-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+.pulse-trio > div, .pulse-signal {
+  display: grid; align-content: start; gap: .35rem; min-width: 0; padding: .9rem 1rem;
+  border: 1px solid var(--report-border); background: #fff;
+}
+.pulse-trio span, .pulse-signal p, .pulse-field span:last-child { color: var(--report-muted); font-size: .78rem; line-height: 1.4; }
+.pulse-trio strong { font-family: var(--report-display); font-size: 1.15rem; font-weight: 650; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.pulse-status { font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--report-accent-text); }
+.pulse-method { font-size: .84rem; line-height: 1.5; }
+.pulse-method summary { min-height: 2.75rem; cursor: pointer; font-weight: 700; }
+.pulse-form { grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); align-items: end; }
+.pulse-field { display: grid; gap: .35rem; min-width: 0; font-size: .84rem; font-weight: 650; }
+.pulse-field input, .pulse-form fieldset input[type="radio"] { accent-color: var(--report-accent-text); }
+.pulse-field input { width: 100%; min-height: 2.75rem; border: 0; background: transparent; font: inherit; font-weight: 500; }
+.pulse-form fieldset { display: grid; gap: .45rem; min-width: 0; margin: 0; padding: .8rem; border: 1px solid var(--report-border); }
+.pulse-form fieldset label { display: flex; gap: .45rem; align-items: center; min-height: 2.25rem; font-weight: 500; }
+.pulse-button { min-height: 2.75rem; padding: .6rem .9rem; border: 0; background: var(--report-accent-text); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.pulse-button:focus-visible, .pulse-field input:focus-visible, .pulse-links a:focus-visible { outline: 2px solid var(--report-accent-text); outline-offset: 2px; }
+.pulse-chart { width: 100%; height: auto; border: 1px solid var(--report-border); background: #fff; }
+.pulse-signal h3 { font-size: .95rem; }
+@media (max-width: 48rem) {
+  .pulse-trio { grid-template-columns: 1fr; }
+}

@@ -108,7 +108,8 @@ test("Быстрое переключение разделов оставляе�
       const requestStarted = page.waitForRequest(isLeadershipNavigation, { timeout: 5000 });
       await nav(page, "Сводка").click();
       await requestStarted;
-      await seen(exact(page, "Обновляем срез…"));
+      await seen(page.locator(".slice-skeleton"));
+      assert.equal(await exact(page, "Обновляем срез…").count(), 0);
       assert.equal(await nav(page, "Сводка").getAttribute("aria-current"), "page");
       await nav(page, "Удержание").click();
       const heading = page.getByRole("heading", { level: 1, name: "План удержания" });
@@ -300,9 +301,9 @@ async function checkMonthSnapshot() {
     await assertMonthPanel(page, active);
     await page.getByRole("button", { name: "Закрыть подробности" }).click();
     if (active.source === "Complete Journey 2.0") {
-      await page.getByRole("button", { name: "Подробности: Показатели VIP" }).click();
-      await seen(exact(page, "VIP-покупатели"));
-      await page.getByRole("button", { name: "Закрыть подробности" }).click();
+      assert.equal(await page.getByRole("button", { name: "Подробности: Показатели VIP" }).count(), 0);
+      await seen(page.locator("[data-widget-id='vip']").getByText("Всего VIP"));
+      await seen(page.locator("[data-widget-id='vip']").getByText("В зоне риска"));
       await nav(page, "Клиенты").click();
       await seen(page.getByRole("heading", { name: `Человек #${client}` }));
       await seen(page.getByRole("table", { name: "Таблица RFM покупателей" }));
@@ -725,7 +726,7 @@ test("Корзины открываются по введённому ID чел�
     assert.equal(await field.inputValue(), "#" + next.id);
     const absent = "999999999999999999";
     await field.fill(absent);
-    await page.getByRole("button", { name: "Открыть", exact: true }).click();
+    await field.press("Enter");
     await seen(page.getByText("Человек #" + absent + " отсутствует среди VIP этого среза", { exact: true }));
     await field.fill(nativePerson.id);
     await field.press("Enter");

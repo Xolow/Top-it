@@ -31,15 +31,18 @@
   align-items: baseline;
   gap: .25rem .5rem;
 }
-.overview-stats dd { font-weight: 700; font-size: .88rem; text-align: right; }
+.overview-stats dd { flex: 0 1 auto; max-width: 100%; font-weight: 700; font-size: .88rem; text-align: right; white-space: nowrap; }
+.overview-stats div { flex-wrap: wrap; }
+.overview-stats dt { min-width: 0; }
 .overview-list { grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; }
 .overview-list li { font-size: .8rem; line-height: 1.25; }
-.overview-list li span, .overview-list li strong { min-width: 0; overflow-wrap: anywhere; }
-.overview-list li strong { flex-shrink: 0; text-align: right; }
+.overview-list li span { min-width: 0; overflow-wrap: break-word; }
+.overview-list li strong { flex: 0 0 auto; max-width: 100%; text-align: right; white-space: nowrap; }
 .overview-factor-summary { border-top: 1px solid var(--report-border); padding-top: .5rem; }
 .overview-factor-summary .overview-stats { margin-top: .3rem; }
-.overview-frequency-chart { display: grid; min-width: 0; gap: .25rem; }
-.overview-frequency-chart svg { width: 100%; height: clamp(2.75rem, 34cqh, 7rem); }
+.overview-frequency-chart { min-width: 0; gap: .25rem; }
+.overview-frequency { height: 100%; }
+.overview-frequency-chart svg { width: 100%; height: 100%; min-height: 2.75rem; }
 .overview-frequency-chart path { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .overview-frequency-chart figcaption { display: flex; flex-wrap: wrap; gap: .15rem .55rem; color: var(--report-muted); font-size: .68rem; }
 .overview-frequency-chart figcaption span::before {
@@ -53,42 +56,73 @@
 }
 .overview-frequency-chart figcaption span + span::before { background: var(--report-accent); }
 
-.overview-tall, .overview-stats > :is(.overview-roomy, .overview-tall), .overview-revenue-daily, .overview-frequency-chart,
-.overview-list li:nth-child(n + 2) { display: none; }
+.overview-revenue-daily, .overview-frequency-chart, .overview-line,
+.overview-stats > :is(.overview-s1, .overview-s2, .overview-s3, .overview-s4, .overview-s5, .overview-s6),
+.overview-summary > :is(.overview-s3, .overview-s4),
+.overview-list > :is(.overview-s1, .overview-s2, .overview-s3, .overview-s4, .overview-s5) { display: none; }
+.overview-summary > a.overview-late { display: none; }
+@container widget-body (min-height: 7.6rem) {
+  .overview-summary > a.overview-late { display: inline-flex; margin-top: .4rem; }
+}
 
-@container widget-body (min-height: 6.1rem) {
-  .overview-stats > .overview-roomy { display: flex; }
+@container widget-body (min-height: 6rem) {
+  .overview-stats > .overview-s1, .overview-list > .overview-s1 { display: flex; }
 }
-@container widget-body (min-height: 6.35rem) {
-  .overview-list li:nth-child(2) { display: flex; }
-}
-@container widget-body (min-width: 16rem) and (min-height: 5.6rem) {
+@container widget-body (min-width: 16rem) and (min-height: 5.5rem) {
   .overview-revenue { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: .8rem; }
   .overview-revenue-daily { display: block; }
-  .overview-list li:nth-child(2) { display: flex; }
+  .overview-list > .overview-s1 { display: flex; }
 }
-@container widget-body (min-height: 8.75rem) {
+@container widget-body (min-height: 6.2rem) {
+  .overview-stats > .overview-s2, .overview-list > .overview-s2 { display: flex; }
+  .overview-summary > .overview-line.overview-s2 { display: block; }
+}
+@container widget-body (min-height: 7.25rem) {
   .overview-revenue-daily { display: block; }
-  .overview-frequency-chart { display: grid; }
-  .overview-list li:nth-child(3) { display: flex; }
+  .overview-frequency { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; }
+  .overview-frequency-chart { display: grid; grid-template-rows: minmax(2.75rem, 1fr) auto; height: 100%; min-height: 0; }
 }
-@container widget-body (min-width: 21rem) and (min-height: 8.75rem) {
-  .overview-frequency { grid-template-columns: minmax(0, 1fr) minmax(0, .95fr); align-items: start; }
+@container widget-body (min-width: 21rem) and (min-height: 7.25rem) {
+  .overview-frequency { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); grid-template-rows: minmax(0, 1fr); }
+}
+@container widget-body (min-height: 6.7rem) {
+  .overview-stats > .overview-s3, .overview-list > .overview-s3 { display: flex; }
+  .overview-summary > .overview-s3 { display: block; }
+  .overview-summary > a.overview-line.overview-s3 { display: inline-flex; margin-top: .4rem; }
+}
+@container widget-body (min-height: 10rem) {
+  .overview-stats > .overview-s4, .overview-list > .overview-s4 { display: flex; }
+  .overview-summary > .overview-s4 { display: grid; }
+  .overview-summary > .overview-line.overview-s4 { display: block; }
+  .overview-summary > a.overview-line.overview-s4 { display: inline-flex; }
 }
 @container widget-body (min-height: 11.5rem) {
-  .overview-stats > .overview-tall { display: flex; }
-  .overview-summary > .overview-tall { display: block; }
-  .overview-list li:nth-child(4) { display: flex; }
+  .overview-stats > .overview-s5, .overview-list > .overview-s5 { display: flex; }
 }
-@container widget-body (min-height: 14rem) {
-  .overview-list li:nth-child(5) { display: flex; }
+@container widget-body (min-height: 13.25rem) {
+  .overview-stats > .overview-s6 { display: flex; }
 }
-@container widget-body (min-height: 17rem) {
-  .overview-list li:nth-child(6) { display: flex; }
+.overview-summary > .overview-r1,
+.overview-summary > .overview-r4,
+.overview-stats > :is(.overview-r2, .overview-r3, .overview-r5) { display: none; }
+@container widget-body (min-height: 10.25rem) {
+  .overview-summary > .overview-r1 { display: block; }
+}
+@container widget-body (min-height: 11rem) {
+  .overview-stats > .overview-r2 { display: flex; }
+}
+@container widget-body (min-height: 11.6rem) {
+  .overview-stats > .overview-r3 { display: flex; }
+}
+@container widget-body (min-height: 15.5rem) {
+  .overview-summary > .overview-r4 { display: grid; }
+}
+@container widget-body (min-height: 17.25rem) {
+  .overview-stats > .overview-r5 { display: flex; }
 }
 @container widget-body (max-width: 15.99rem) {
   .overview-basket-list li { flex-direction: column; align-items: flex-start; gap: .12rem; }
-  .overview-list li strong { flex-shrink: 1; text-align: left; }
+  .overview-list li strong, .overview-stats dd { white-space: normal; text-align: left; }
   .overview-revenue .overview-change span { font-size: .68rem; }
 }
 

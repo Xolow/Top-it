@@ -40,13 +40,14 @@ const groupNames = {
 
 function BuyerContribution({ groups }: { groups: LeadershipReport["groups"] }) {
   return (
-    <section className="leadership-section">
-      <div className="leadership-section-head">
+    <section className="report-panel">
+      <div className="panel-heading">
         <h2>Вклад групп покупателей</h2>
         <p>Все покупатели в выбранном магазине и категории.</p>
       </div>
-      <div className="leadership-scroll" role="region" tabIndex={0} aria-label="Вклад групп покупателей">
-        <table aria-label="Вклад групп покупателей">
+      <div className="pixel-table">
+        <div className="client-table-wrap" role="region" tabIndex={0} aria-label="Вклад групп покупателей">
+        <table className="client-table insights-table leadership-groups" aria-label="Вклад групп покупателей">
           <thead>
             <tr><th>Группа</th><th>Покупатели</th><th>Было</th><th>Стало</th><th>Вклад в выручку</th></tr>
           </thead>
@@ -64,6 +65,7 @@ function BuyerContribution({ groups }: { groups: LeadershipReport["groups"] }) {
             ))}
           </tbody>
         </table>
+        </div>
       </div>
       <p className="leadership-note">Группы определены по изменению трат за два выбранных месяца. Покупатели без покупок в одном из месяцев также учтены. Сумма вкладов равна изменению выручки.</p>
     </section>
@@ -75,8 +77,8 @@ function StoreCategoryMap({ map, href }: {
   href: InsightsHref;
 }) {
   return (
-    <section className="leadership-section">
-      <div className="leadership-section-head">
+    <section className="report-panel">
+      <div className="panel-heading">
         <h2>Магазины и категории</h2>
         {map.cells.length > 0 && (
           <p>
@@ -87,8 +89,9 @@ function StoreCategoryMap({ map, href }: {
       </div>
       {map.cells.length ? (
         <>
-          <div className="leadership-scroll" role="region" tabIndex={0} aria-label="Матрица магазинов и категорий">
-            <table className="leadership-matrix" aria-label="Изменение выручки по магазину и категории">
+          <div className="pixel-table">
+            <div className="client-table-wrap" role="region" tabIndex={0} aria-label="Матрица магазинов и категорий">
+            <table className="client-table leadership-matrix" aria-label="Изменение выручки по магазину и категории">
               <thead>
                 <tr>
                   <th scope="col">Магазин / категория</th>
@@ -119,6 +122,7 @@ function StoreCategoryMap({ map, href }: {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
           <p className="leadership-note">
             Нажмите на ячейку, чтобы применить оба фильтра к сводке.
@@ -158,8 +162,10 @@ function LeadershipExtras({ current, meetingText }: {
           <p>Расчёт предполагает сохранение текущего среднего чека.</p>
           <label>
             Цель выручки в день, ₽
-            <input type="number" min="0" step="any" value={target} onChange={event => setTarget(event.target.value)}
-              placeholder="Например, 800000" disabled={!canCalculate} />
+            <span className="pixel-field">
+              <input type="number" min="0" step="any" value={target} onChange={event => setTarget(event.target.value)}
+                placeholder="Например, 800000" />
+            </span>
           </label>
           <p>Сейчас {money(current.salesPerDay)} в день · {number.format(current.purchasesPerDay)} чека в день.</p>
           <output>
@@ -171,9 +177,13 @@ function LeadershipExtras({ current, meetingText }: {
       <details>
         <summary>Сводка для совещания</summary>
         <div className="leadership-extra-content">
-          <pre>{meetingText}</pre>
-          <button type="button" onClick={copySummary}>Скопировать сводку</button>
-          <span role="status">{copyStatus}</span>
+          <div className="meeting-summary">
+            <pre>{meetingText}</pre>
+          </div>
+          <div className="meeting-copy">
+            <button type="button" onClick={copySummary}>Скопировать сводку</button>
+            <span role="status">{copyStatus}</span>
+          </div>
         </div>
       </details>
     </div>
@@ -193,15 +203,17 @@ export function LeadershipPanel({ report, filters, href }: {
   const hasReceipts = baseline.purchases > 0 || current.purchases > 0;
   const dailyChange = percentChange(baseline.salesPerDay, current.salesPerDay);
   const declineLabel = decline ? `Магазин №${decline.store} · ${decline.category}` : "";
+  const trend = (before: number | null, after: number | null) =>
+    before == null || after == null ? 0 : Math.sign(after - before);
   const kpis = [
     { label: "Выручка", before: money(baseline.sales), current: money(current.sales),
-      change: percentChange(baseline.sales, current.sales) },
+      change: percentChange(baseline.sales, current.sales), direction: trend(baseline.sales, current.sales) },
     { label: "Чеки в день", before: number.format(baseline.purchasesPerDay), current: number.format(current.purchasesPerDay),
-      change: percentChange(baseline.purchasesPerDay, current.purchasesPerDay) },
+      change: percentChange(baseline.purchasesPerDay, current.purchasesPerDay), direction: trend(baseline.purchasesPerDay, current.purchasesPerDay) },
     { label: "Средний чек", before: money(baseline.averageCheck), current: money(current.averageCheck),
-      change: percentChange(baseline.averageCheck, current.averageCheck) },
+      change: percentChange(baseline.averageCheck, current.averageCheck), direction: trend(baseline.averageCheck, current.averageCheck) },
     { label: "Активные покупатели", before: number.format(report.baselineBuyers), current: number.format(report.currentBuyers),
-      change: percentChange(report.baselineBuyers, report.currentBuyers) },
+      change: percentChange(report.baselineBuyers, report.currentBuyers), direction: trend(report.baselineBuyers, report.currentBuyers) },
   ];
   const scope = [
     filters.store ? `Магазин №${filters.store}` : "Все магазины",
@@ -224,11 +236,11 @@ export function LeadershipPanel({ report, filters, href }: {
           <div key={kpi.label} className="leadership-kpi">
             <dt>{kpi.label}</dt>
             <dd className="leadership-kpi-value">{kpi.current}</dd>
-            <dd className="leadership-kpi-before">Было {kpi.before} {kpi.change && <b>{kpi.change}</b>}</dd>
+            <dd className="leadership-kpi-before">Было {kpi.before} {kpi.change && <b data-direction={kpi.direction}>{kpi.change}</b>}</dd>
           </div>
         ))}
       </dl>
-      <section className="leadership-signals">
+      <section className="report-panel leadership-signals">
         <h2>На что обратить внимание</h2>
         {hasReceipts ? (
           <ul>
@@ -240,14 +252,14 @@ export function LeadershipPanel({ report, filters, href }: {
             {decline && (
               <li>
                 Наибольшее снижение среди сочетаний{": "}
-                <Link href={href({ section: "leadership", store: decline.store, category: decline.category }) + "#leadership-filters"} prefetch={false}>
+                <Link className="report-link" href={href({ section: "leadership", store: decline.store, category: decline.category }) + "#leadership-filters"} prefetch={false}>
                   {declineLabel}
                 </Link>
                 {" · "}{signedRubles.format(decline.delta)} · чеки {decline.baselineReceipts} → {decline.currentReceipts}.
               </li>
             )}
             <li>
-              <Link href={href({ section: "priorities", sort: "spend" })} prefetch={false}>Открыть список для проверки удержания →</Link>
+              <Link className="report-link" href={href({ section: "priorities", sort: "spend" })} prefetch={false}>Открыть список для проверки удержания →</Link>
             </li>
           </ul>
         ) : <p>В выбранной группе нет покупок за эти месяцы. Измените фильтры, чтобы увидеть показатели.</p>}

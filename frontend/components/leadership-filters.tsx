@@ -46,7 +46,16 @@ function SearchFilter({ label, allLabel, value, options, onSelect }: {
 
   return (
     <div className="leadership-filter" onBlur={event => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      const next = event.relatedTarget;
+      if (next instanceof Node && event.currentTarget.contains(next)) return;
+      const node = event.currentTarget;
+      window.setTimeout(() => {
+        if (!node.isConnected) return;
+        const active = document.activeElement;
+        if (active instanceof Node && node.contains(active)) return;
+        if (node.matches(":hover")) return;
+        setOpen(false);
+      }, 0);
     }}>
       <label htmlFor={id}>{label}</label>
       <div className="leadership-filter-control">
@@ -76,7 +85,7 @@ function SearchFilter({ label, allLabel, value, options, onSelect }: {
         {matches.length ? <ul ref={list} id={`${id}-list`} role="listbox" aria-label={label}>
           {matches.map((option, index) => <li id={`${id}-option-${index}`} key={option.id} role="option"
             aria-selected={option.id === value} data-active={index === active || undefined}
-            onMouseMove={() => setActive(index)} onMouseDown={event => event.preventDefault()}
+            onMouseMove={event => { if (event.buttons === 0) setActive(index); }} onMouseDown={event => event.preventDefault()}
             onClick={() => choose(option.id)}>{option.label}</li>)}
         </ul> : <p className="leadership-filter-empty" role="status">Ничего не найдено</p>}
       </div>}

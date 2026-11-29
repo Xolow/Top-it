@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "npm run build && node --test tests/acceptance.test.mjs",
+    "test": "node --test data/pulse/pulse.test.mts && npm run build && node --test tests/acceptance.test.mjs",
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start"

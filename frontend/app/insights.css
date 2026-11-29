@@ -57,7 +57,7 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-.insights-panel a:focus-visible, .insights-panel select:focus-visible, .insights-panel input:focus-visible, .insights-panel button:focus-visible { outline: 3px solid var(--report-accent-text); outline-offset: 2px; }
+.insights-panel :is(a, button):focus-visible { outline: 3px solid var(--report-accent-text); outline-offset: 2px; }
 @media (max-width: 700px) { .insights-movements { grid-template-columns: 1fr; } .insights-factor { grid-template-columns: minmax(90px, 1fr) 1fr minmax(90px, auto); gap: 7px; font-size: 12px; } .insights-filters > * { flex: 1 1 100%; } .insights-field select { width: 100%; } }
 /* Grid and flex descendants must shrink when browser text is enlarged. */
 .insights-panel, .insights-panel > *, .insights-movements > *, .insights-kpis > *, .insights-filters > *, .insights-panel .panel-heading, .insights-panel .report-panel-row > * { min-width: 0; }
