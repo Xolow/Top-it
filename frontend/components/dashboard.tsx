@@ -11,6 +11,7 @@ import { DataPulseLogo } from "./data-pulse-logo";
 import { PixelMenu } from "./pixel-menu";
 import { BasketChart, TrendChart, VisitChart, date, money } from "./charts";
 import { ACTIVE, RISK, SHORT, SegmentLabel } from "./customer-segment";
+import { DashboardSnow } from "./dashboard-snow";
 import { ComparisonInsights, HistoricalValidation, PrioritiesPanel, revenueFactors } from "./insights";
 import { LeadershipPanel } from "./leadership";
 import { LeadershipFilters } from "./leadership-filters";
@@ -891,6 +892,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
 
     <main className="report-main" id="report-main" tabIndex={-1}>
       <header className="report-header">
+        {tab.key === "overview" && <DashboardSnow />}
         <PixelMenu label={data.comparison ? "Сравнение месяцев" : "Дата среза"} value={data.day}
           options={dates.map(day => ({ value: day, label: comparisons[day] ? `${month(comparisons[day].baseline_start)} — ${month(comparisons[day].current_start)}` : showDate(day) }))}
           onChange={day => navigate(href(tab.key, { day }))} />

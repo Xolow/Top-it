@@ -69,8 +69,8 @@ const normalized = (value) => value.replace(/\s+/g, " ");
 const quantityFormatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const receiptHeaders = ["ID", "Номер чека", "Дата и время", "Магазин", "Товар", "Категория", "Количество", "Цена за единицу", "Сумма строки"];
 
-async function offlineBrowser(width, check) {
-  const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: "reduce" });
+async function offlineBrowser(width, check, options = {}) {
+  const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: options.reducedMotion ?? "reduce" });
   const errors = [];
   try {
     await page.route("**/*", (request) => {
@@ -89,6 +89,59 @@ async function offlineBrowser(width, check) {
     await page.close();
   }
 }
+
+test("Снег включён в обзоре, сохраняется и не блокирует управление", async () => {
+  for (const [width, expectedParticles] of [[1440, 40], [390, 20]]) await offlineBrowser(width, async page => {
+    await page.goto(route("overview"));
+    const toggle = page.getByRole("button", { name: "Снег", exact: true });
+    const layer = page.locator(".overview-snow");
+    await seen(layer);
+    assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+    assert.equal(await layer.getAttribute("aria-hidden"), "true");
+    const particles = layer.locator(".overview-snow-particle:visible");
+    assert.equal(await particles.count(), expectedParticles);
+    const styles = await particles.evaluateAll(elements => elements.map(element => {
+      const style = getComputedStyle(element);
+      return { radius: style.borderRadius, size: parseFloat(style.width), duration: style.animationDuration, background: style.backgroundImage };
+    }));
+    assert.ok(styles.every(({ radius, size, background }) => radius === "50%" && size >= 3 && size <= 5 && background === "none"));
+    assert.ok(new Set(styles.map(({ size }) => size)).size > 1);
+    assert.ok(new Set(styles.map(({ duration }) => duration)).size > 1);
+    assert.equal(await layer.evaluate(element => getComputedStyle(element).pointerEvents), "none");
+
+    await page.getByRole("button", { name: "Подробности: Показатели VIP" }).click();
+    await seen(page.getByRole("dialog", { name: "Показатели VIP" }));
+    await page.getByRole("button", { name: "Закрыть подробности" }).click();
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+    assert.equal(await layer.count(), 0);
+    await page.reload();
+    await page.locator(".overview-snow-toggle:enabled").waitFor();
+    assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+    assert.equal(await page.locator(".overview-snow").count(), 0);
+
+    await nav(page, "Клиенты").click();
+    await seen(page.getByRole("heading", { level: 1, name: /^(Клиенты|Покупатели|Домохозяйства)$/ }));
+    assert.equal(await page.getByRole("button", { name: "Снег", exact: true }).count(), 0);
+    assert.equal(await page.locator(".overview-snow").count(), 0);
+  }, { reducedMotion: "no-preference" });
+});
+
+test("Снег учитывает системную настройку уменьшения движения", async () => {
+  await offlineBrowser(1440, async page => {
+    await page.goto(route("overview"));
+    const toggle = page.getByRole("button", { name: "Снег", exact: true });
+    await seen(toggle);
+    assert.equal(await toggle.isDisabled(), true);
+    assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+    assert.equal(await page.locator(".overview-snow").count(), 0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await seen(page.locator(".overview-snow"));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.locator(".overview-snow-toggle:disabled").waitFor();
+    assert.equal(await page.locator(".overview-snow").count(), 0);
+  });
+});
 
 test("Месячные срезы: RFM, сегменты, корзины и переходы", async () => {
   assert.ok(active.comparison, "Нужна публикация сравнения месяцев");
