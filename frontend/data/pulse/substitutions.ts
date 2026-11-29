@@ -8,23 +8,23 @@ import {
   metric,
 } from "./contract.ts";
 
-export const SUBSTITUTION_METHOD = "basket-substitution/1";
-export const SUBSTITUTION_COMPARE_MIN = 30;
+const SUBSTITUTION_METHOD = "basket-substitution/1";
+const SUBSTITUTION_COMPARE_MIN = 30;
 
-export type CategoryPresence = {
+type CategoryPresence = {
   householdId: string;
   period: 0 | 1;
   category: string;
   days: number;
 };
 
-export type PurchaseActivity = {
+type PurchaseActivity = {
   householdId: string;
   period: 0 | 1;
   receipts: number;
 };
 
-export type SubstitutionGroups = {
+type SubstitutionGroups = {
   kept: string[];
   switched: string[];
   absent: string[];

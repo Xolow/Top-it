@@ -1,6 +1,6 @@
-import type { Availability, Bounds, Metric, Scope } from "./contract.ts";
+import type { Availability, Bounds, Scope } from "./contract.ts";
 import type { FlowReport } from "./flow.ts";
-import type { OutageReport, OutageSignal } from "./outage.ts";
+import type { OutageReport } from "./outage.ts";
 import type { PromoReport } from "./promo.ts";
 import type { SubstitutionCandidate, SubstitutionReport } from "./substitutions.ts";
 import type { WeekdayReport } from "./weekdays.ts";
@@ -27,9 +27,9 @@ export type PulseExample = {
   lines: PulseLine[];
 };
 
-export type PulseBuyer = { id: string; habitDays: number | null; note: string };
+type PulseBuyer = { id: string; habitDays: number | null; note: string };
 
-export type PublicCandidate = Omit<SubstitutionCandidate, "starterIds" | "continuerIds">;
+type PublicCandidate = Omit<SubstitutionCandidate, "starterIds" | "continuerIds">;
 
 export type PublicSubstitution = Omit<SubstitutionReport, "members" | "habit" | "candidates"> & {
   candidates: PublicCandidate[];
@@ -99,5 +99,3 @@ export type PulseContext = {
   rateNumerator: bigint;
   rateDenominator: bigint;
 };
-
-export type { Metric, OutageSignal };

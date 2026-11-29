@@ -18,7 +18,7 @@ import type {
 } from "./insights-types";
 import type { BasketLine, MonthComparison, Slice } from "./types";
 
-export type ScopedReceipt = { id: string; day: string; store: string; sales: number };
+type ScopedReceipt = { id: string; day: string; store: string; sales: number };
 export type BuyerEvidence = {
   id: string;
   baseline: { purchases: number; sales: number };

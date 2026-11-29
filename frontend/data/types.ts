@@ -32,7 +32,7 @@ export type Category = {
   stock_up?: boolean | number;
 };
 
-export type BasketTotals = {
+type BasketTotals = {
   basket_id: string;
   purchase_day: string;
   last_quantity: number;
@@ -74,7 +74,7 @@ export type SegmentSummary = {
   share_of_vip_pct: number | null;
 };
 
-export type Hypothesis = {
+type Hypothesis = {
   hypothesis_key: string;
   hypothesis: string;
   risk_positive: number;
@@ -93,7 +93,7 @@ export type Hypothesis = {
   interpretation?: string;
 };
 
-export type Action = {
+type Action = {
   action_key: string;
   target_group: string;
   evidence_key: string;

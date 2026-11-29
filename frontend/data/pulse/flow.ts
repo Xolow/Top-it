@@ -7,9 +7,9 @@ import {
   metric,
 } from "./contract.ts";
 
-export const FLOW_METHOD = "store-flow/1";
+const FLOW_METHOD = "store-flow/1";
 
-export type StoreVisit = {
+type StoreVisit = {
   householdId: string;
   period: 0 | 1;
   storeId: string;
@@ -17,7 +17,7 @@ export type StoreVisit = {
   cents: number;
 };
 
-export type FlowDestination = {
+type FlowDestination = {
   storeId: string;
   buyers: number;
   seenInBaseline: number;

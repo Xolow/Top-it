@@ -1,7 +1,7 @@
 import type { MonthComparison } from "./types";
 
-export type Goal = "no_purchase" | "lower_frequency";
-export type Strategy = "rfm" | "recency";
+type Goal = "no_purchase" | "lower_frequency";
+type Strategy = "rfm" | "recency";
 export type PrioritySort = "id" | "pause" | "frequency" | "spend" | "categories";
 
 export type InsightsFilters = {
@@ -13,7 +13,7 @@ export type InsightsFilters = {
   sort: PrioritySort;
 };
 
-export type StrategyResult = {
+type StrategyResult = {
   selected: number;
   no_purchase: number | null;
   lower_frequency: number | null;

@@ -1,6 +1,6 @@
 import { divRoundHalfUp } from "./contract.ts";
 
-export const PAYBACK_METHOD = "retention-payback/1";
+const PAYBACK_METHOD = "retention-payback/1";
 const BPS = 10_000n;
 
 export type PaybackInput = {
@@ -15,9 +15,9 @@ export type PaybackInput = {
   incrementalDiscountRateBps: number;
 };
 
-export type PaybackStatus = "ok" | "unreachable" | "invalid" | "zero_cost";
+type PaybackStatus = "ok" | "unreachable" | "invalid" | "zero_cost";
 
-export type PaybackResult = {
+type PaybackResult = {
   methodVersion: string;
   scenario: true;
   status: PaybackStatus;
@@ -81,7 +81,7 @@ function integerIn(value: number, min: number, max: number) {
   return Number.isInteger(value) && value >= min && value <= max;
 }
 
-export function profitAt(orders: bigint, incrementalMargin: bigint, costs: bigint) {
+function profitAt(orders: bigint, incrementalMargin: bigint, costs: bigint) {
   return orders * incrementalMargin - costs;
 }
 

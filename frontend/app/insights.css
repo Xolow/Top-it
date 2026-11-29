@@ -27,7 +27,6 @@
 .insights-factor.total { border-top: 1px solid var(--report-border); font-weight: 700; }
 .insights-factor.total strong.delta-down, .insights-table .delta-down { color: #9a3b42; }
 .insights-factor.total strong.delta-up, .insights-table .delta-up { color: #246950; }
-.insights-movements { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 .insights-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .insights-table td, .insights-table th { vertical-align: middle; padding: .7rem .75rem; text-align: left; white-space: normal; overflow-wrap: break-word; }
 .insights-table thead th { color: var(--report-muted); font-size: .75rem; font-weight: 500; line-height: 1.35; background: var(--report-tint); }
@@ -58,9 +57,9 @@
   -webkit-line-clamp: 2;
 }
 .insights-panel :is(a, button):focus-visible { outline: 3px solid var(--report-accent-text); outline-offset: 2px; }
-@media (max-width: 700px) { .insights-movements { grid-template-columns: 1fr; } .insights-factor { grid-template-columns: minmax(90px, 1fr) 1fr minmax(90px, auto); gap: 7px; font-size: 12px; } .insights-filters > * { flex: 1 1 100%; } .insights-field select { width: 100%; } }
+@media (max-width: 700px) { .insights-factor { grid-template-columns: minmax(90px, 1fr) 1fr minmax(90px, auto); gap: 7px; font-size: 12px; } .insights-filters > * { flex: 1 1 100%; } .insights-field select { width: 100%; } }
 /* Grid and flex descendants must shrink when browser text is enlarged. */
-.insights-panel, .insights-panel > *, .insights-movements > *, .insights-kpis > *, .insights-filters > *, .insights-panel .panel-heading, .insights-panel .report-panel-row > * { min-width: 0; }
+.insights-panel, .insights-panel > *, .insights-kpis > *, .insights-filters > *, .insights-panel .panel-heading, .insights-panel .report-panel-row > * { min-width: 0; }
 .insights-panel h2, .insights-panel h3, .insights-panel p, .insights-kpis small, .insights-tabs a { overflow-wrap: break-word; }
 .insights-search div { min-width: 0; }
 .insights-search input { min-width: 0; width: 100%; }

@@ -1,7 +1,7 @@
 import { addDays, daysBetween, isDay, weekStart, type Availability } from "./contract.ts";
 import { weekdayComparison, type DaySale } from "./weekdays.ts";
 
-export const PROMO_METHOD = "promo-windows/1";
+const PROMO_METHOD = "promo-windows/1";
 
 export type PromoEvent = {
   eventId: string;
@@ -23,7 +23,7 @@ export type DailyPurchase = {
   covered: boolean;
 };
 
-export type BasketPurchase = {
+type BasketPurchase = {
   basketId: string;
   day: string;
   householdId: string;
@@ -31,7 +31,7 @@ export type BasketPurchase = {
   units: number;
 };
 
-export type PromoWindow = {
+type PromoWindow = {
   key: "before" | "during" | "after";
   label: string;
   start: string;

@@ -11,7 +11,7 @@ const LAW = "ТК РФ ст. 112";
 const TRANSFER = "Постановление Правительства РФ от 04.08.2016 № 756";
 
 /** Reference layer for 2017. It labels dates and does not close stores or change US-panel totals. */
-export const RU_CALENDAR_2017: CalendarMark[] = [
+const RU_CALENDAR_2017: CalendarMark[] = [
   ...["2017-01-01", "2017-01-02", "2017-01-03", "2017-01-04", "2017-01-05", "2017-01-06", "2017-01-07", "2017-01-08"].map((day) => ({
     day, country: "RU" as const, region: null, type: "holiday" as const, source: LAW, label: "Новогодние каникулы",
   })),

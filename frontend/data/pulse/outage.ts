@@ -1,8 +1,8 @@
 import { addDays, compareText, weekStart, type Availability } from "./contract.ts";
 
-export const OUTAGE_METHOD = "local-outage/1";
+const OUTAGE_METHOD = "local-outage/1";
 
-export type OutageParams = {
+type OutageParams = {
   historyWeeks: number;
   minDistinctWeeks: number;
   minGroup: number;
@@ -16,7 +16,7 @@ export type OutageParams = {
   controlLimit: number;
 };
 
-export const OUTAGE_PARAMS: OutageParams = {
+const OUTAGE_PARAMS: OutageParams = {
   historyWeeks: 6,
   minDistinctWeeks: 2,
   minGroup: 15,
@@ -32,9 +32,9 @@ export const OUTAGE_PARAMS: OutageParams = {
 
 export type CategoryEvent = { storeId: string; householdId: string; day: string; category: string };
 export type StoreVisitEvent = { storeId: string; householdId: string; day: string };
-export type StoreReceiptDay = { storeId: string; day: string; receipts: number };
+type StoreReceiptDay = { storeId: string; day: string; receipts: number };
 
-export type OutageSignal = {
+type OutageSignal = {
   storeId: string;
   category: string;
   windowStart: string;

@@ -8,7 +8,7 @@ import {
   weekdayIndex,
 } from "./contract.ts";
 
-export const WEEKDAY_METHOD = "weekday-calendar/1";
+const WEEKDAY_METHOD = "weekday-calendar/1";
 
 export type DaySale = {
   day: string;
@@ -19,7 +19,7 @@ export type DaySale = {
   extract?: "incomplete" | null;
 };
 
-export type WeekdayDateRow = {
+type WeekdayDateRow = {
   day: string;
   weekday: number;
   salesKopecks: number;
@@ -29,7 +29,7 @@ export type WeekdayDateRow = {
   mark?: CalendarMark;
 };
 
-export type WeekdayRow = {
+type WeekdayRow = {
   weekday: number;
   label: string;
   baselineDates: number;

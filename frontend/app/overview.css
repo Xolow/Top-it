@@ -185,6 +185,5 @@
 
 @media (max-width: 700px) {
   .overview-page .report-page { padding-top: 0; }
-  .overview-page .report-source :is(.run-id,.source-divider), .overview-page .report-source .source-divider + span { display: none; }
   .overview-list { gap: .32rem; }
 }

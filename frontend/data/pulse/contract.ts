@@ -2,7 +2,7 @@
 
 export const UNKNOWN_CATEGORY = "Неизвестная категория";
 
-export const AVAILABILITY = [
+const AVAILABILITY = [
   "data",
   "no_observations",
   "small_sample",
@@ -48,7 +48,7 @@ export type Metric = {
   explanation: string;
 };
 
-export const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export function isDay(value: string) {
   if (!DAY.test(value)) return false;
@@ -148,8 +148,6 @@ export const PULSE_SECTIONS = [
   { key: "payback", title: "Окупаемость удержания", description: "Сколько дополнительных покупок нужно, чтобы окупить контакты и скидки" },
   { key: "promo", title: "Динамика после акции", description: "Что произошло во время акции и сохранилось ли после её окончания" },
 ] as const;
-
-export type PulseSection = (typeof PULSE_SECTIONS)[number]["key"];
 
 export const PULSE_KEYS = new Set<string>(PULSE_SECTIONS.map((item) => item.key));
 
