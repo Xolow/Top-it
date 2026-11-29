@@ -2,15 +2,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, type ReactNode } from "react";
-import { PixelMenu } from "./pixel-menu";
 import type {
   InsightsFilters,
   InsightsHref,
   Movement,
   OverviewReport,
   PriorityRow,
-  RevenueSummary,
-  Validation,
   ValidationRow,
 } from "../data/insights-types";
 const fmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
@@ -48,9 +45,13 @@ function Select({
   return (
     <label className="insights-field">
       <span>{label}</span>
-      <PixelMenu bare label={label} value={value}
-        options={options.map(option => ({ value: option.id, label: option.label }))}
-        onChange={onChange} />
+      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </select>
     </label>
   );
 }
@@ -79,25 +80,25 @@ function Tabs({
   );
 }
 
-function Table({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+function Table({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="pixel-table">
-      <div className="client-table-wrap" role="region" tabIndex={0} aria-label={label}>
-        <table className={`client-table insights-table${className ? ` ${className}` : ""}`} aria-label={label}>
-          {children}
-        </table>
-      </div>
+    <div className="client-table-wrap" role="region" tabIndex={0} aria-label={label}>
+      <table className="client-table insights-table" aria-label={label}>
+        {children}
+      </table>
     </div>
   );
 }
 
-export function BuyerMovements({
-  title = "Покупатели с наибольшими изменениями",
+function Movements({
+  title,
   rows,
+  param,
   href,
 }: {
-  title?: string;
+  title: string;
   rows: Movement[];
+  param: "store" | "category" | "client";
   href: InsightsHref;
 }) {
   return (
@@ -120,14 +121,18 @@ export function BuyerMovements({
                   <Link
                     prefetch={false}
                     className="report-link"
-                    href={href({ section: "clients", client: row.id, drill: "1" })}
+                    href={href(
+                      param === "client"
+                        ? { section: "clients", client: row.id, drill: "1" }
+                        : { [param]: row.id }
+                    )}
                   >
                     {row.label}
                   </Link>
                 </th>
                 <td>{money(row.baseline)}</td>
                 <td>{money(row.current)}</td>
-                <td className={row.delta > 0 ? "delta-up" : row.delta < 0 ? "delta-down" : undefined}>{signed(row.delta)}</td>
+                <td>{signed(row.delta)}</td>
               </tr>
             ))}
           </tbody>
@@ -139,7 +144,64 @@ export function BuyerMovements({
   );
 }
 
-export function revenueFactors(g: RevenueSummary) {
+export function OverviewFilters({
+  report,
+  filters,
+  href,
+}: {
+  report: OverviewReport;
+  filters: InsightsFilters;
+  href: InsightsHref;
+}) {
+  const router = useRouter();
+  const storeOptions = [{ id: "", label: "Все магазины" }, ...report.stores];
+  const categoryOptions = [{ id: "", label: "Все категории" }, ...report.categories];
+  if (!storeOptions.some(option => option.id === filters.store)) {
+    storeOptions.push({ id: filters.store, label: `Магазин №${filters.store}` });
+  }
+  if (!categoryOptions.some(option => option.id === filters.category)) {
+    categoryOptions.push({ id: filters.category, label: filters.category });
+  }
+  return (
+    <section className="report-panel insights-panel" aria-label="Фильтры обзора">
+      <div className="insights-filters">
+        <Select
+          label="Магазин"
+          value={filters.store}
+          options={storeOptions}
+          onChange={(v) => router.push(href({ store: v || null }))}
+        />
+        <Select
+          label="Категория"
+          value={filters.category}
+          options={categoryOptions}
+          onChange={(v) => router.push(href({ category: v || null }))}
+        />
+      </div>
+      <Tabs
+        label="Группа покупателей"
+        value={filters.cohort}
+        options={[
+          { id: "all", label: "Все покупатели" },
+          { id: "matched", label: "Покупали в обоих месяцах" },
+        ]}
+        href={href}
+        param="cohort"
+      />
+    </section>
+  );
+}
+
+export function ComparisonInsights({
+  report,
+  filters,
+  href,
+}: {
+  report: OverviewReport;
+  filters: InsightsFilters;
+  href: InsightsHref;
+}) {
+  const g = report.groups[filters.cohort];
   const factors = [
     { label: "Длина месяца", value: g.contributions.days },
     { label: "Чеки в день", value: g.contributions.frequency },
@@ -150,23 +212,17 @@ export function revenueFactors(g: RevenueSummary) {
     Math.abs(factor.value) > Math.abs(factors[best].value) ? index : best, 0);
   // Apply the cent rounding residual to the largest displayed contribution.
   rounded[largest] += cents(g.salesDelta) - rounded.reduce((sum, value) => sum + value, 0);
-  return factors.map((factor, index) => ({ ...factor, displayValue: rounded[index] / 100 }));
-}
-
-export function ComparisonInsights({ report, href }: { report: OverviewReport; href: InsightsHref }) {
-  const g = report.summary;
-  const factors = revenueFactors(g);
   const max = Math.max(1, ...factors.map((f) => Math.abs(f.value)));
   const empty = !g.baseline.purchases && !g.current.purchases;
   return (
     <section className="report-panel insights-panel">
       <div className="panel-heading">
         <h2>Что изменило выручку</h2>
-        <p>Сравнение соседних календарных месяцев по всей сети.</p>
+        <p>Сравнение соседних календарных месяцев в выбранной области.</p>
       </div>
       {empty ? (
         <div className="report-state">
-          <strong>В сети за эти месяцы покупок нет.</strong>
+          <strong>В выбранном магазине и категории за эти месяцы покупок нет.</strong>
         </div>
       ) : (
         <>
@@ -193,7 +249,9 @@ export function ComparisonInsights({ report, href }: { report: OverviewReport; h
             ))}
           </div>
           <p className="report-hint">
-            Средний чек — выручка, делённая на число уникальных чеков.{" "}
+            {filters.category
+              ? "Средний чек — сумма строк выбранной категории, делённая на число уникальных чеков с ней."
+              : "Средний чек — выручка, делённая на число уникальных чеков."}{" "}
             Проценты при нулевой базе недоступны.
           </p>
           <div className="insights-waterfall">
@@ -201,7 +259,7 @@ export function ComparisonInsights({ report, href }: { report: OverviewReport; h
             <p className="report-hint">
               Подстановка по порядку: дни → чеки в день → средний чек. Сумма вкладов равна изменению за месяц.
             </p>
-            {factors.map((f) => (
+            {factors.map((f, index) => (
               <div className="insights-factor" key={f.label}>
                 <span>{f.label}</span>
                 <div className="insights-factor-track">
@@ -210,7 +268,7 @@ export function ComparisonInsights({ report, href }: { report: OverviewReport; h
                     style={{ width: `${(Math.abs(f.value) / max) * 100}%` }}
                   />
                 </div>
-                <strong className={f.displayValue < 0 ? "delta-down" : f.displayValue > 0 ? "delta-up" : undefined}>{signed(f.displayValue)}</strong>
+                <strong>{signed(rounded[index] / 100)}</strong>
               </div>
             ))}
             <div className="insights-factor total">
@@ -221,7 +279,21 @@ export function ComparisonInsights({ report, href }: { report: OverviewReport; h
           </div>
         </>
       )}
-      <BuyerMovements rows={report.buyers} href={href} />
+      <div className="insights-movements">
+        <Movements
+          title="Магазины с наибольшими изменениями"
+          rows={report.movements.stores}
+          param="store"
+          href={href}
+        />
+        <Movements
+          title="Категории с наибольшими изменениями"
+          rows={report.movements.categories}
+          param="category"
+          href={href}
+        />
+      </div>
+      <Movements title="Покупатели с наибольшими изменениями" rows={report.buyers} param="client" href={href} />
     </section>
   );
 }
@@ -280,7 +352,7 @@ export function HistoricalValidation({
           <small>срезов с 28 днями после даты</small>
         </div>
       </div>
-      <Table label="Историческая проверка по месяцам" className="validation-table">
+      <Table label="Историческая проверка по месяцам">
         <thead>
           <tr>
             <th>Срез</th>
@@ -329,22 +401,16 @@ export function PrioritiesPanel({
   filters,
   href,
   download,
-  validation,
 }: {
   rows: PriorityRow[];
   total: number;
   filters: InsightsFilters;
   href: InsightsHref;
   download: (format: "csv" | "xlsx") => string;
-  validation?: Validation;
 }) {
   const router = useRouter();
   const [query, setQuery] = useState(filters.q);
   useEffect(() => setQuery(filters.q), [filters.q]);
-  const decreased = rows.filter((row) => row.currentSpend < row.baselineSpend).length;
-  const spendDelta = rows.reduce((sum, row) => sum + cents(row.currentSpend) - cents(row.baselineSpend), 0) / 100;
-  const historical = validation?.available ? validation[filters.strategy] : undefined;
-  const cases = historical?.[filters.goal];
   return (
     <section className="report-panel insights-panel">
       <div className="report-panel-row">
@@ -366,9 +432,10 @@ export function PrioritiesPanel({
       </p>
       <p className="report-hint">
         Область просмотра: {filters.store ? `магазин ${filters.store}` : "все магазины"} ·{" "}
-        {filters.category || "все категории"}.{" "}
-        <Link className="report-link" href={href({ section: "leadership" })}>
-          Изменить фильтры в сводке →
+        {filters.category || "все категории"} ·{" "}
+        {filters.cohort === "matched" ? "покупали в обоих месяцах" : "все покупатели"}.{" "}
+        <Link className="report-link" href={href({ section: "overview" })}>
+          Изменить фильтры на обзоре →
         </Link>
       </p>
       <Tabs label="Цель" value={filters.goal} options={goals} href={href} param="goal" />
@@ -383,15 +450,13 @@ export function PrioritiesPanel({
         >
           <label htmlFor="priority-query">Поиск по ID</label>
           <div>
-            <span className="pixel-field">
-              <input
-                id="priority-query"
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="ID покупателя"
-              />
-            </span>
+            <input
+              id="priority-query"
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="ID покупателя"
+            />
             <button type="submit">Найти</button>
           </div>
         </form>
@@ -411,26 +476,8 @@ export function PrioritiesPanel({
       <p className="report-hint" role="status">
         Показано {n(rows.length)} из {n(total)}
       </p>
-      <div className="insights-kpis" aria-label="Итоги показанного списка">
-        <div><span>Покупателей в показанном списке</span><strong>{n(rows.length)}</strong></div>
-        <div><span>Снизили траты</span><strong>{n(decreased)}</strong></div>
-        <div><span>Суммарное изменение трат</span><strong>{signed(spendDelta)}</strong></div>
-      </div>
-      <p className="report-hint">
-        Итоги рассчитаны по всем показанным строкам с учётом текущих фильтров и поиска. Траты покупателей — по всей сети.
-      </p>
-      <div>
-        <h3>Исторический результат выбранного сигнала</h3>
-        <p className="report-hint">
-          Вся сеть · цель: {goals.find((g) => g.id === filters.goal)?.label} · стратегия: {strategies.find((s) => s.id === filters.strategy)?.label}.
-          {validation?.available && historical && cases != null
-            ? ` За полные 28 дней (${dateLabel(validation.from)} — ${dateLabel(validation.through)}): ${n(cases)} из ${n(historical.selected)} (${historical.selected ? `${decimal.format(100 * cases / historical.selected)}%` : "доля недоступна"}).`
-            : ` Результат недоступен: ${validation?.reason || "нет полного 28-дневного наблюдения или данных по цели"}.`}
-          {" "}Историческое наблюдение, не прогноз.
-        </p>
-      </div>
       {rows.length ? (
-        <Table label="Приоритетные покупатели" className="priorities-table">
+        <Table label="Приоритетные покупатели">
           <thead>
             <tr>
               <th>ID</th>
@@ -464,12 +511,9 @@ export function PrioritiesPanel({
                   {n(row.baselineFrequency)} → {n(row.currentFrequency)}
                 </td>
                 <td>
-                  {money(row.baselineSpend)} → {money(row.currentSpend)}<br />
-                  Изменение: {signed((cents(row.currentSpend) - cents(row.baselineSpend)) / 100)}
+                  {money(row.baselineSpend)} → {money(row.currentSpend)}
                 </td>
-                <td className="priority-categories" title={row.droppedCategories.join(", ") || undefined}>
-                  <span>{row.droppedCategories.join(", ") || "—"}</span>
-                </td>
+                <td>{row.droppedCategories.join(", ") || "—"}</td>
                 <td>
                   <Link
                     prefetch={false}

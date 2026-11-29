@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream, rmSync } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -6,21 +6,18 @@ import { DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import type {
-  BuyerContribution,
-  FilterOption,
   InsightsFilters,
-  LeadershipReport,
   Movement,
   OverviewReport,
   RevenuePeriod,
   RevenueSummary,
-  StoreCategoryCell,
 } from "./insights-types";
 import type { BasketLine, MonthComparison, Slice } from "./types";
 
 export type ScopedReceipt = { id: string; day: string; store: string; sales: number };
 export type BuyerEvidence = {
   id: string;
+  matched: boolean;
   baseline: { purchases: number; sales: number };
   current: { purchases: number; sales: number };
   categories: Movement[];
@@ -31,32 +28,14 @@ export type BuyerEvidence = {
 
 type BuyerTotals = { id: string; bp: number; bs: number; cp: number; cs: number };
 type Change = { id: string; baseline: number; current: number };
-type StoreCategoryTotals = Omit<StoreCategoryCell, "delta">;
 type Db = {
   database: DatabaseSync;
-  directory: string;
-  stores: FilterOption[];
-  categories: FilterOption[];
+  stores: OverviewReport["stores"];
+  categories: OverviewReport["categories"];
 };
 const opened = new Map<string, Promise<Db>>();
-const archives = new Set<Db>();
-const leadershipReports = new WeakMap<Db, WeakMap<Slice, Map<string, LeadershipReport>>>();
 const order = new Intl.Collator("ru", { numeric: true });
 const cacheLimit = 3;
-const leadershipMapLimit = 6;
-const leadershipScopeLimit = 12;
-
-function closeArchive(archive: Db) {
-  archives.delete(archive);
-  archive.database.close();
-  rmSync(archive.directory, { recursive: true, force: true });
-}
-
-process.once("exit", () => {
-  for (const archive of archives) {
-    try { closeArchive(archive); } catch { /* Best-effort cleanup during shutdown. */ }
-  }
-});
 
 export class AnalyticsUnavailable extends Error {
   constructor() {
@@ -65,7 +44,7 @@ export class AnalyticsUnavailable extends Error {
 }
 
 async function unpack(path: string, run: string): Promise<Db> {
-  const directory = await mkdtemp(join(process.env.RFM_ANALYTICS_TMPDIR || tmpdir(), "top-it-analytics-"));
+  const directory = await mkdtemp(join(tmpdir(), "top-it-analytics-"));
   const location = join(directory, "publication.sqlite");
   let database: DatabaseSync | undefined;
   try {
@@ -73,19 +52,24 @@ async function unpack(path: string, run: string): Promise<Db> {
     database = new DatabaseSync(location, { readOnly: true });
     const identity = database.prepare("SELECT run_id, schema_version FROM publication").get();
     if (identity?.run_id !== run || identity.schema_version !== 1) throw new AnalyticsUnavailable();
-    const stores = database.prepare("SELECT DISTINCT store_id AS id FROM receipts").all()
-      .map(item => String(item.id)).sort(order.compare)
-      .map(id => ({ id, label: `Магазин №${id}` }));
-    const categories = database.prepare("SELECT DISTINCT category AS id FROM receipt_categories").all()
-      .map(item => String(item.id)).sort(order.compare)
-      .map(id => ({ id, label: id }));
-    const archive = { database, directory, stores, categories };
-    archives.add(archive);
-    return archive;
+    const stores = database
+      .prepare("SELECT DISTINCT store_id AS id FROM receipts")
+      .all()
+      .map((item) => String(item.id))
+      .sort(order.compare)
+      .map((id) => ({ id, label: `Магазин №${id}` }));
+    const categories = database
+      .prepare("SELECT DISTINCT category AS id FROM receipt_categories")
+      .all()
+      .map((item) => String(item.id))
+      .sort(order.compare)
+      .map((id) => ({ id, label: id }));
+    return { database, stores, categories };
   } catch (error) {
     database?.close();
-    await rm(directory, { recursive: true, force: true }).catch(() => {});
     throw error;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 }
 
@@ -111,9 +95,7 @@ async function publishedAnalytics(snapshot: Slice, snapshotPath?: string): Promi
         if (oldest) opened.delete(oldest);
         // Let in-flight readers finish their synchronous queries before closing.
         void stale?.then(
-          (value) => setImmediate(() => {
-            try { closeArchive(value); } catch (error) { console.warn("Could not clean up the analytics archive", error); }
-          }),
+          (value) => setImmediate(() => value.database.close()),
           () => {}
         );
       }
@@ -121,14 +103,14 @@ async function publishedAnalytics(snapshot: Slice, snapshotPath?: string): Promi
     try {
       return await pending;
     } catch {
-      if (opened.get(key) === pending) opened.delete(key);
       /* Try a matching bundled publication. */
     }
   }
   return undefined;
 }
 
-function scopedReceipts(comparison: MonthComparison, { store, category }: Partial<Pick<InsightsFilters, "store" | "category">> = {}) {
+function scopedReceipts(comparison: MonthComparison, filters: InsightsFilters) {
+  const { store, category } = filters;
   const bindings = [comparison.current_start, comparison.baseline_start, comparison.cutoff];
   if (category) bindings.push(category);
   if (store) bindings.push(store);
@@ -205,197 +187,97 @@ function strongest(rows: Movement[], limit: number) {
     .slice(0, limit);
 }
 
-function compareBuyers(rows: BuyerTotals[], original: MonthComparison, money: (value: number) => number) {
+function comparisonGroups(rows: BuyerTotals[], original: MonthComparison, money: (value: number) => number) {
   const { baseline_start, current_start, cutoff } = original;
-  const baseline = revenuePeriod(
-    dayCount(baseline_start, current_start),
-    rows.reduce((sum, row) => sum + row.bp, 0),
-    money(rows.reduce((sum, row) => sum + row.bs, 0))
-  );
-  const current = revenuePeriod(
-    dayCount(current_start, cutoff),
-    rows.reduce((sum, row) => sum + row.cp, 0),
-    money(rows.reduce((sum, row) => sum + row.cs, 0))
-  );
-  const comparison: OverviewReport["comparison"] = {
+  const matched = rows.filter((row) => row.bp > 0 && row.cp > 0);
+  const baseDays = dayCount(baseline_start, current_start);
+  const currentDays = dayCount(current_start, cutoff);
+  const build = (group: BuyerTotals[]) => {
+    const bp = group.reduce((sum, row) => sum + row.bp, 0);
+    const cp = group.reduce((sum, row) => sum + row.cp, 0);
+    const bs = money(group.reduce((sum, row) => sum + row.bs, 0));
+    const cs = money(group.reduce((sum, row) => sum + row.cs, 0));
+    return revenueSummary(revenuePeriod(baseDays, bp, bs), revenuePeriod(currentDays, cp, cs));
+  };
+  const groups = { all: build(rows), matched: build(matched) };
+  const comparison: MonthComparison = {
     baseline_start,
     current_start,
     cutoff,
+    matched_households: matched.length,
     baseline: {
-      ...baseline,
+      ...groups.all.baseline,
       households: rows.filter((row) => row.bp > 0).length,
-      average_check: baseline.averageCheck,
+      average_check: groups.all.baseline.averageCheck,
     },
     current: {
-      ...current,
+      ...groups.all.current,
       households: rows.filter((row) => row.cp > 0).length,
-      average_check: current.averageCheck,
+      average_check: groups.all.current.averageCheck,
     },
+    matched_baseline: { purchases: groups.matched.baseline.purchases, sales: groups.matched.baseline.sales },
+    matched_current: { purchases: groups.matched.current.purchases, sales: groups.matched.current.sales },
   };
-  return { summary: revenueSummary(baseline, current), comparison };
+  return { groups, comparison, matched };
 }
 
 export async function overviewReport(
   snapshot: Slice,
-  path: string | undefined
+  path: string | undefined,
+  filters: InsightsFilters
 ): Promise<OverviewReport | undefined> {
   if (!snapshot.comparison) return undefined;
   const db = await publishedAnalytics(snapshot, path);
   if (!db) return undefined;
   const money = rubles(snapshot);
-  const { sql, bindings } = scopedReceipts(snapshot.comparison);
+  const { sql, bindings } = scopedReceipts(snapshot.comparison, filters);
   const rows = db.database.prepare(`${sql} SELECT * FROM buyers`).all(...bindings) as BuyerTotals[];
-  const { comparison, summary } = compareBuyers(rows, snapshot.comparison, money);
+  const { comparison, groups, matched } = comparisonGroups(rows, snapshot.comparison, money);
+  const audience =
+    filters.cohort === "matched"
+      ? "INNER JOIN buyers AS b ON b.id = s.household_id AND b.bp > 0 AND b.cp > 0"
+      : "";
+  const totals = (id: string, amount: string, joinTable = "", extra: string[] = []) =>
+    db.database
+      .prepare(
+        `
+    ${sql} SELECT ${id} AS id, coalesce(sum(${amount}) FILTER (WHERE s.period = 0), 0) AS baseline,
+      coalesce(sum(${amount}) FILTER (WHERE s.period = 1), 0) AS current
+    FROM scoped AS s ${audience} ${joinTable} GROUP BY ${id}`
+      )
+      .all(...bindings, ...extra) as Change[];
+  const storeTotals = totals("s.store_id", "s.cents");
+  const categoryJoin =
+    "INNER JOIN receipt_categories AS c ON c.basket_id = s.basket_id" +
+    (filters.category ? " AND c.category = ?" : "");
+  const categoryTotals = totals(
+    "c.category",
+    "c.cents",
+    categoryJoin,
+    filters.category ? [filters.category] : []
+  );
   return {
     comparison,
-    summary,
-    buyers: buyerMovements(rows, money),
-  };
-}
-
-function buyerMovements(rows: BuyerTotals[], money: (value: number) => number) {
-  return strongest(rows.map(row =>
-    movement({ id: row.id, baseline: row.bs, current: row.cs }, `#${row.id}`, money)
-  ), 8);
-}
-
-function buyerContributions(
-  rows: BuyerTotals[],
-  money: (value: number) => number,
-  summary: RevenueSummary
-): BuyerContribution[] {
-  const totals: Record<BuyerContribution["id"], Omit<BuyerContribution, "delta">> = {
-    decreased: { id: "decreased", buyers: 0, baseline: 0, current: 0 },
-    increased: { id: "increased", buyers: 0, baseline: 0, current: 0 },
-    unchanged: { id: "unchanged", buyers: 0, baseline: 0, current: 0 },
-  };
-  for (const row of rows) {
-    const group = totals[row.cs < row.bs ? "decreased" : row.cs > row.bs ? "increased" : "unchanged"];
-    group.buyers += 1;
-    group.baseline += row.bs;
-    group.current += row.cs;
-  }
-  const groups = Object.values(totals).map(group => ({
-    ...group,
-    baseline: displayCents(money(group.baseline)),
-    current: displayCents(money(group.current)),
-  }));
-  // Absorb the conversion rounding in the largest amount so each column matches the KPI.
-  for (const period of ["baseline", "current"] as const) {
-    const roundedTotal = groups.reduce((sum, group) => sum + group[period], 0);
-    const largestGroup = groups.reduce((largest, group) => Math.abs(group[period]) > Math.abs(largest[period]) ? group : largest);
-    largestGroup[period] += displayCents(summary[period].sales) - roundedTotal;
-  }
-  return groups.map(group => ({
-    ...group,
-    baseline: group.baseline / 100,
-    current: group.current / 100,
-    delta: (group.current - group.baseline) / 100,
-  }));
-}
-
-function mapAxis(scores: Map<string, number>, options: FilterOption[]) {
-  return options
-    .filter(({ id }) => scores.has(id))
-    .sort((a, b) => (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0) || order.compare(a.id, b.id))
-    .slice(0, leadershipMapLimit);
-}
-
-export async function leadershipReport(
-  snapshot: Slice,
-  path: string | undefined,
-  filters: InsightsFilters
-): Promise<LeadershipReport | undefined> {
-  const original = snapshot.comparison;
-  if (
-    !original ||
-    !(dayCount(original.baseline_start, original.current_start) > 0) ||
-    !(dayCount(original.current_start, original.cutoff) > 0)
-  ) return undefined;
-  const db = await publishedAnalytics(snapshot, path);
-  if (!db) return undefined;
-
-  // The opened archive and snapshot identities change when their files are replaced.
-  const { store, category } = filters;
-  const scope = JSON.stringify([store, category]);
-  const reportsBySnapshot = leadershipReports.get(db) ?? new WeakMap();
-  const reports = reportsBySnapshot.get(snapshot) ?? new Map<string, LeadershipReport>();
-  const cached = reports.get(scope);
-  if (cached) {
-    reports.delete(scope);
-    reports.set(scope, cached);
-    return cached;
-  }
-
-  const money = rubles(snapshot);
-  const { sql, bindings } = scopedReceipts(original, filters);
-  const rows = db.database.prepare(`${sql} SELECT * FROM buyers`).all(...bindings) as BuyerTotals[];
-  const { comparison, summary } = compareBuyers(rows, original, money);
-  // A category filter already joins the one category row per basket into scoped.
-  const cents = category ? "s.cents" : "c.cents";
-  const totals = rows.length
-    ? db.database
-        .prepare(`${sql}
-          SELECT s.store_id AS store, ${category ? "?" : "c.category"} AS category,
-            coalesce(sum(${cents}) FILTER (WHERE s.period = 0), 0) AS baseline,
-            coalesce(sum(${cents}) FILTER (WHERE s.period = 1), 0) AS current,
-            count(*) FILTER (WHERE s.period = 0) AS baselineReceipts,
-            count(*) FILTER (WHERE s.period = 1) AS currentReceipts
-          FROM scoped AS s
-          ${category ? "" : "INNER JOIN receipt_categories AS c ON c.basket_id = s.basket_id"}
-          GROUP BY s.store_id, category
-          ORDER BY s.store_id, category`)
-        .all(...bindings, ...(category ? [category] : [])) as StoreCategoryTotals[]
-    : [];
-  const storeScores = new Map<string, number>();
-  const categoryScores = new Map<string, number>();
-  let largestDecline: StoreCategoryTotals | undefined;
-  for (const row of totals) {
-    const { store, category, baseline, current } = row;
-    const delta = current - baseline;
-    const score = Math.abs(delta);
-    storeScores.set(store, (storeScores.get(store) ?? 0) + score);
-    categoryScores.set(category, (categoryScores.get(category) ?? 0) + score);
-    if (delta < 0 && (!largestDecline || delta < largestDecline.current - largestDecline.baseline)) {
-      largestDecline = row;
-    }
-  }
-  const stores = mapAxis(storeScores, db.stores);
-  const categories = mapAxis(categoryScores, db.categories);
-  const selectedStores = new Set(stores.map(({ id }) => id));
-  const selectedCategories = new Set(categories.map(({ id }) => id));
-  const toCell = (row: StoreCategoryTotals): StoreCategoryCell => ({
-    ...row,
-    baseline: money(row.baseline),
-    current: money(row.current),
-    delta: money(row.current - row.baseline),
-  });
-  const report: LeadershipReport = {
-    comparison: { baseline_start: original.baseline_start, current_start: original.current_start },
-    summary: { ...summary, salesDelta: (displayCents(summary.current.sales) - displayCents(summary.baseline.sales)) / 100 },
-    baselineBuyers: comparison.baseline.households,
-    currentBuyers: comparison.current.households,
+    groups,
     stores: db.stores,
     categories: db.categories,
-    groups: buyerContributions(rows, money, summary),
-    buyers: store || category ? buyerMovements(rows, money) : [],
-    largestDecline: largestDecline ? toCell(largestDecline) : null,
-    map: {
-      stores,
-      categories,
-      cells: totals.filter((row) => selectedStores.has(row.store) && selectedCategories.has(row.category)).map(toCell),
-      totalStores: storeScores.size,
-      totalCategories: categoryScores.size,
+    movements: {
+      stores: strongest(
+        storeTotals.map((row) => movement(row, `Магазин №${row.id}`, money)),
+        8
+      ),
+      categories: strongest(
+        categoryTotals.map((row) => movement(row, row.id, money)),
+        8
+      ),
     },
+    buyers: strongest(
+      (filters.cohort === "matched" ? matched : rows).map((row) =>
+        movement({ id: row.id, baseline: row.bs, current: row.cs }, `#${row.id}`, money)
+      ),
+      24
+    ),
   };
-  reports.set(scope, report);
-  if (reports.size > leadershipScopeLimit) {
-    const oldest = reports.keys().next().value;
-    if (oldest !== undefined) reports.delete(oldest);
-  }
-  reportsBySnapshot.set(snapshot, reports);
-  leadershipReports.set(db, reportsBySnapshot);
-  return report;
 }
 
 export async function scopedPriorityIds(
@@ -403,16 +285,18 @@ export async function scopedPriorityIds(
   path: string | undefined,
   filters: InsightsFilters
 ): Promise<Set<string> | undefined> {
-  if (!filters.store && !filters.category) return undefined;
+  if (!filters.store && !filters.category && filters.cohort === "all") return undefined;
   const db = await publishedAnalytics(snapshot, path);
   if (!db || !snapshot.comparison) throw new AnalyticsUnavailable();
   const { sql, bindings } = scopedReceipts(snapshot.comparison, filters);
-  const rows = db.database.prepare(`${sql} SELECT id FROM buyers`).all(...bindings);
+  const rows = db.database
+    .prepare(`${sql} SELECT id FROM buyers ${filters.cohort === "matched" ? "WHERE bp > 0 AND cp > 0" : ""}`)
+    .all(...bindings);
   return new Set(rows.map((row) => String(row.id)));
 }
 
-function displayCents(value: number) {
-  return Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON) * 100);
+function roundedMoney(value: number) {
+  return (Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON) * 100)) / 100;
 }
 
 export async function buyerEvidence(
@@ -429,15 +313,17 @@ export async function buyerEvidence(
   const totals = db.database.prepare(`${sql} SELECT * FROM buyers WHERE id = ?`).get(...bindings, id) as
     | BuyerTotals
     | undefined;
+  const matched = Boolean(totals?.bp && totals.cp);
   const result: BuyerEvidence = {
     id,
+    matched,
     baseline: { purchases: totals?.bp ?? 0, sales: money(totals?.bs ?? 0) },
     current: { purchases: totals?.cp ?? 0, sales: money(totals?.cs ?? 0) },
     categories: [],
     receipts: [],
     lines: [],
   };
-  if (!totals) return result;
+  if (!totals || (filters.cohort === "matched" && !matched)) return result;
   const receiptRows = db.database
     .prepare(
       `${sql} SELECT basket_id, day, store_id, cents FROM scoped WHERE household_id = ?
@@ -473,7 +359,7 @@ export async function buyerEvidence(
     )
     .all(selected.id, ...(filters.category ? [filters.category] : []));
   result.lines = lines.map((line) => {
-    const amount = displayCents(money(Number(line.cents))) / 100;
+    const amount = roundedMoney(money(Number(line.cents)));
     const quantity = Number(line.quantity);
     return {
       product_id: String(line.product_id),
@@ -485,7 +371,7 @@ export async function buyerEvidence(
       quantity,
       sales_value: amount,
       source_row: Number(line.source_row),
-      unit_price: quantity === 0 ? null : displayCents(amount / quantity) / 100,
+      unit_price: quantity === 0 ? null : roundedMoney(amount / quantity),
     };
   });
   return result;

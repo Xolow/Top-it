@@ -3,10 +3,12 @@ import type { MonthComparison } from "./types";
 export type Goal = "no_purchase" | "lower_frequency";
 export type Strategy = "rfm" | "recency";
 export type PrioritySort = "id" | "pause" | "frequency" | "spend" | "categories";
+export type Cohort = "all" | "matched";
 
 export type InsightsFilters = {
   store: string;
   category: string;
+  cohort: Cohort;
   goal: Goal;
   strategy: Strategy;
   q: string;
@@ -57,49 +59,14 @@ export type Movement = {
   delta: number;
 };
 
-
 export type FilterOption = { id: string; label: string };
 
-export type BuyerContribution = {
-  id: "decreased" | "increased" | "unchanged";
-  buyers: number;
-  baseline: number;
-  current: number;
-  delta: number;
-};
-
-export type StoreCategoryCell = {
-  store: string;
-  category: string;
-  baseline: number;
-  current: number;
-  delta: number;
-  baselineReceipts: number;
-  currentReceipts: number;
-};
-
-export type LeadershipReport = {
-  comparison: Pick<MonthComparison, "baseline_start" | "current_start">;
-  summary: RevenueSummary;
-  baselineBuyers: number;
-  currentBuyers: number;
+export type OverviewReport = {
+  comparison: MonthComparison;
+  groups: Record<Cohort, RevenueSummary>;
   stores: FilterOption[];
   categories: FilterOption[];
-  groups: BuyerContribution[];
-  buyers: Movement[];
-  largestDecline: StoreCategoryCell | null;
-  map: {
-    stores: FilterOption[];
-    categories: FilterOption[];
-    cells: StoreCategoryCell[];
-    totalStores: number;
-    totalCategories: number;
-  };
-};
-
-export type OverviewReport = {
-  comparison: Pick<MonthComparison, "baseline_start" | "current_start" | "cutoff" | "baseline" | "current">;
-  summary: RevenueSummary;
+  movements: { stores: Movement[]; categories: Movement[] };
   buyers: Movement[];
 };
 

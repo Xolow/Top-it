@@ -31,7 +31,7 @@ export async function GET(request: Request) {
       ["Расчёт", slice.run_id ?? ""],
       ["Магазин", filters.store || "Все"],
       ["Категория", filters.category || "Все"],
-      ["Группа", "Все"],
+      ["Группа", filters.cohort === "matched" ? "Покупали в обоих месяцах" : "Все"],
       [
         "Цель",
         filters.goal === "no_purchase" ? "Ни одной покупки за 28 дней" : "Частота не более половины базовой",

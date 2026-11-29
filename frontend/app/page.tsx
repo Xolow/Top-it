@@ -1,5 +1,5 @@
 import { Dashboard } from "../components/dashboard";
-import { AnalyticsUnavailable, buyerEvidence, leadershipReport, overviewReport, scopedPriorityIds } from "../data/analytics";
+import { AnalyticsUnavailable, buyerEvidence, overviewReport, scopedPriorityIds } from "../data/analytics";
 import { readInsightsFilters } from "../data/insights-filters";
 import { priorityRows } from "../data/priorities";
 import { defaultHousehold, readSnapshots } from "../data/snapshots";
@@ -9,7 +9,6 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 type Filters = Record<string, string | string[] | undefined>;
-const reportSections = new Set(["leadership", "priorities", "retention", "validation"]);
 
 export default async function Page({ searchParams }: { searchParams: Promise<Filters> }) {
   const [search, { slices, snapshotPath, snapshotError }] = await Promise.all([searchParams, readSnapshots()]);
@@ -25,24 +24,17 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
       <p className="my-4">{snapshotError}</p>
       <form>
         {[...params.entries()].map(([name, value]) => <input key={name} name={name} type="hidden" value={value} />)}
-        <button className="pixel-edge bg-[var(--report-accent-text)] px-4 py-2 text-white" type="submit">Повторить</button>
+        <button className="rounded bg-[#181923] px-4 py-2 text-white" type="submit">Повторить</button>
       </form>
     </main>
   );
 
-  const { details, people, ...metadata } = snapshot;
-  const includesPeople = !reportSections.has(section);
+  const { details, ...data } = snapshot;
   const filters = readInsightsFilters(params);
-  if (section === "overview") {
-    filters.store = "";
-    filters.category = "";
-  }
   const compatible = slices.filter(slice => slice.source === snapshot.source && slice.analysis_unit === snapshot.analysis_unit);
   const requestedId = params.get("client") || undefined;
-  const selected = includesPeople
-    ? requestedId ? people.find(({ id }) => id === requestedId) : defaultHousehold(people)
-    : undefined;
-  const isScoped = Boolean(filters.store || filters.category);
+  const selected = requestedId ? data.people.find(({ id }) => id === requestedId) : defaultHousehold(data.people);
+  const isScoped = Boolean(filters.store || filters.category || filters.cohort === "matched");
   const evidenceId = requestedId ?? selected?.id;
   const shouldReadEvidence = evidenceId && (section === "clients" || section === "baskets")
     && (isScoped || params.get("drill") === "1" || params.has("receipt"));
@@ -52,9 +44,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
     return [{ day: slice.day, from, through, available, reason, rfm, recency }];
   }) : [];
 
-  const [overview, leadership, evidence, priorities] = await Promise.all([
-    section === "overview" ? overviewReport(snapshot, snapshotPath) : undefined,
-    section === "leadership" ? leadershipReport(snapshot, snapshotPath, filters) : undefined,
+  const [overview, evidence, priorities] = await Promise.all([
+    section === "overview" ? overviewReport(snapshot, snapshotPath, filters) : undefined,
     shouldReadEvidence ? buyerEvidence(snapshot, snapshotPath, filters, evidenceId, params.get("receipt") ?? undefined) : undefined,
     section === "priorities" && snapshot.validation
       ? scopedPriorityIds(snapshot, snapshotPath, filters)
@@ -63,17 +54,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
       : undefined,
   ]);
 
-  const detail = selected && !evidence ? details[selected.id] : undefined;
-  const displayedDetail = detail && (section === "overview" ? { visits: [], categories: detail.categories }
-    : section === "clients" ? { visits: detail.visits, categories: [] } : detail);
-
   return (
-    <Dashboard data={{ ...metadata, people: includesPeople ? people : [] }} detail={displayedDetail}
-      selectedId={evidence?.id ?? selected?.id}
-      unavailableClient={includesPeople && requestedId && !selected && !evidence ? requestedId : undefined}
+    <Dashboard data={data} detail={selected ? details[selected.id] : undefined}
+      selectedId={evidence?.id ?? selected?.id} unavailableClient={requestedId && !selected && !evidence ? requestedId : undefined}
       dates={compatible.map(({ day }) => day)}
       comparisons={Object.fromEntries(compatible.flatMap(slice => slice.comparison ? [[slice.day, slice.comparison]] : []))}
-      initialSection={section} filters={filters} overview={overview} leadership={leadership} evidence={evidence}
+      initialSection={section} filters={filters} overview={overview} evidence={evidence}
       validationRows={validationRows} priorities={priorities} />
   );
 }
