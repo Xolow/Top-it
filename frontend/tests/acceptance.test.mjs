@@ -90,57 +90,31 @@ async function offlineBrowser(width, check, options = {}) {
   }
 }
 
-test("Снег включён в обзоре, сохраняется и не блокирует управление", async () => {
-  for (const [width, expectedParticles] of [[1440, 40], [390, 20]]) await offlineBrowser(width, async page => {
+test("Карточки VIP сохраняют отступы на широком и узком экране", async () => {
+  await offlineBrowser(1440, async page => {
+    await page.addInitScript(() => localStorage.setItem("datapulse-overview-snow", "true"));
     await page.goto(route("overview"));
-    const toggle = page.getByRole("button", { name: "Снег", exact: true });
-    const layer = page.locator(".overview-snow");
-    await seen(layer);
-    assert.equal(await toggle.getAttribute("aria-pressed"), "true");
-    assert.equal(await layer.getAttribute("aria-hidden"), "true");
-    const particles = layer.locator(".overview-snow-particle:visible");
-    assert.equal(await particles.count(), expectedParticles);
-    const styles = await particles.evaluateAll(elements => elements.map(element => {
-      const style = getComputedStyle(element);
-      return { radius: style.borderRadius, size: parseFloat(style.width), duration: style.animationDuration, background: style.backgroundImage };
-    }));
-    assert.ok(styles.every(({ radius, size, background }) => radius === "50%" && size >= 3 && size <= 5 && background === "none"));
-    assert.ok(new Set(styles.map(({ size }) => size)).size > 1);
-    assert.ok(new Set(styles.map(({ duration }) => duration)).size > 1);
-    assert.equal(await layer.evaluate(element => getComputedStyle(element).pointerEvents), "none");
-
-    await page.getByRole("button", { name: "Подробности: Показатели VIP" }).click();
-    await seen(page.getByRole("dialog", { name: "Показатели VIP" }));
-    await page.getByRole("button", { name: "Закрыть подробности" }).click();
-    await toggle.click();
-    assert.equal(await toggle.getAttribute("aria-pressed"), "false");
-    assert.equal(await layer.count(), 0);
-    await page.reload();
-    await page.locator(".overview-snow-toggle:enabled").waitFor();
-    assert.equal(await toggle.getAttribute("aria-pressed"), "false");
-    assert.equal(await page.locator(".overview-snow").count(), 0);
-
-    await nav(page, "Клиенты").click();
-    await seen(page.getByRole("heading", { level: 1, name: /^(Клиенты|Покупатели|Домохозяйства)$/ }));
+    const open = page.getByRole("button", { name: "Подробности: Показатели VIP" });
+    await seen(open);
     assert.equal(await page.getByRole("button", { name: "Снег", exact: true }).count(), 0);
     assert.equal(await page.locator(".overview-snow").count(), 0);
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "Показатели VIP" });
+    await seen(dialog.getByRole("table", { name: "Траты VIP по покупателям" }));
+    const cards = dialog.locator(".vip-kpi");
+    assert.equal(await cards.count(), 3);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const layout = await cards.evaluateAll(items => items.map(card => {
+        const boxes = [...card.querySelectorAll("dt, dd")].map(item => item.getBoundingClientRect());
+        return { x: card.offsetLeft, top: card.offsetTop, labelGap: boxes[1].top - boxes[0].bottom, noteGap: boxes[2].top - boxes[1].bottom };
+      }));
+      assert.equal(new Set(layout.map(item => item.x)).size, width === 1440 ? 3 : 1);
+      assert.equal(new Set(layout.map(item => item.top)).size, width === 1440 ? 1 : 3);
+      assert.ok(layout.every(item => item.labelGap >= 4 && item.noteGap >= 4));
+      assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    }
   }, { reducedMotion: "no-preference" });
-});
-
-test("Снег учитывает системную настройку уменьшения движения", async () => {
-  await offlineBrowser(1440, async page => {
-    await page.goto(route("overview"));
-    const toggle = page.getByRole("button", { name: "Снег", exact: true });
-    await seen(toggle);
-    assert.equal(await toggle.isDisabled(), true);
-    assert.equal(await toggle.getAttribute("aria-pressed"), "false");
-    assert.equal(await page.locator(".overview-snow").count(), 0);
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    await seen(page.locator(".overview-snow"));
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.locator(".overview-snow-toggle:disabled").waitFor();
-    assert.equal(await page.locator(".overview-snow").count(), 0);
-  });
 });
 
 test("Месячные срезы: RFM, сегменты, корзины и переходы", async () => {
@@ -483,10 +457,21 @@ test("Последние чеки открывают состав выбранн
       const ids = await lines.locator("tbody td:nth-child(2)").allTextContents();
       assert.ok(ids.length > 0);
       assert.ok(ids.every(value => value === receipt), "Товары должны принадлежать выбранному чеку");
+      const toggle = page.locator(".basket-lines-toggle");
+      await seen(toggle.getByText("Скрыть товарные строки", { exact: true }));
+      assert.equal(normalized(await toggle.locator(".basket-lines-count").textContent()), `Строк: ${formatCount(ids.length)}`);
+      await toggle.press("Enter");
+      await lines.waitFor({ state: "hidden" });
+      await seen(toggle.getByText("Показать товарные строки", { exact: true }));
+      await toggle.press("Space");
+      await seen(lines);
       assert.equal(new URL(page.url()).searchParams.get("date"), active.day);
     };
 
     await open(nativePerson.id, visit.receipt);
+    await page.setViewportSize({ width: 375, height: 840 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole("link", { name: "К списку чеков", exact: true }).click();
     await seen(page.getByRole("heading", { name: "Последние чеки", exact: true }));
     await page.getByRole("link", { name: `Чек №${visit.receipt}`, exact: true }).click();
@@ -564,6 +549,7 @@ async function checkMonthSnapshot() {
         assert.ok(values.y >= graph.y + graph.height - 1, "Суммы категории должны быть ниже графика");
       }
       if (detail.lines?.length) {
+        await seen(page.locator(".basket-lines summary").getByText("Показать товарные строки", { exact: true }));
         await page.locator(".basket-lines summary").click();
         const headers = await page.getByRole("table", { name: "Товарные строки чека" }).getByRole("columnheader").allTextContents();
         assert.deepEqual(headers, receiptHeaders);

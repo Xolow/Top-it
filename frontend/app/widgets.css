@@ -90,18 +90,11 @@
 .widget-card-heading h2 { min-width: 0; margin-top: .17rem; font-family: var(--report-display); font-size: .86rem; line-height: 1.35; letter-spacing: -.04em; font-weight: 650; text-wrap: balance; overflow-wrap: anywhere; }
 .widget-detail-control { flex: 0 0 auto; min-height: 1.85rem; min-width: 1.85rem; padding: .18rem; }
 .widget-card-content {
-  container: widget-body / size; overflow: auto;
-  padding-inline-end: 16px;
-  scrollbar-color: var(--menu-accent) #efe8e4; scrollbar-width: thin;
+  container: widget-body / size;
+  overflow: auto;
+  scrollbar-width: none;
 }
-@supports selector(::-webkit-scrollbar) {
-  .widget-card-content { scrollbar-color: auto; scrollbar-width: auto; }
-  .widget-card-content::-webkit-scrollbar { width: 8px; height: 8px; }
-  .widget-card-content::-webkit-scrollbar-track { background: #efe8e4; border-radius: 0; }
-  .widget-card-content::-webkit-scrollbar-thumb { background: var(--menu-accent); border: 0; border-radius: 0; }
-  .widget-card-content::-webkit-scrollbar-corner { background: #efe8e4; }
-  .widget-card-content::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
-}
+.widget-card-content::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .widget-card[data-resize-source] { --frame-fill: var(--report-tint); }
 .widget-edge { position: absolute; z-index: 1; touch-action: none; }
 .widget-edge-left, .widget-edge-right { width: .5rem; cursor: ew-resize; }

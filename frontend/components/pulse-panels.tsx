@@ -17,6 +17,7 @@ import type { PulseExample, PulseView, PublicFlow, PublicSubstitution } from "..
 import type { OutageReport } from "../data/pulse/outage.ts";
 import type { WeekdayReport } from "../data/pulse/weekdays.ts";
 import { receiptColumns } from "./receipt-columns";
+import { ReceiptDisclosure } from "./receipt-disclosure";
 
 function Go({ to, open, children, control = false }: { to: string; open: (path: string) => void; children: ReactNode; control?: boolean }) {
   return <Link href={to} className={control ? "pulse-control" : "report-link"} prefetch={false} scroll={false}
@@ -41,9 +42,9 @@ function Method({ children }: { children: ReactNode }) {
 
 function Lines({ example }: { example: PulseExample }) {
   if (!example.lines.length) return null;
-  return <div className="pixel-table">
+  return <ReceiptDisclosure key={example.basketId} count={example.lines.length} expanded>
     <p className="leadership-note">{example.role}. Доступно чеков: {formatCount(example.available)}. Показан первый по дате и номеру, чек №{example.basketId}.</p>
-    <div className="client-table-wrap" role="region" tabIndex={0} aria-label={example.role}>
+    <div className="pixel-table"><div className="client-table-wrap" role="region" tabIndex={0} aria-label={example.role}>
       <table className="client-table basket-line-table">
         <thead><tr>{receiptColumns.map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
         <tbody>{example.lines.map((line) => <tr key={line.source_row}>
@@ -54,8 +55,8 @@ function Lines({ example }: { example: PulseExample }) {
           <td>{formatKopecks(Math.round(line.sales_value * 100))}</td>
         </tr>)}</tbody>
       </table>
-    </div>
-  </div>;
+    </div></div>
+  </ReceiptDisclosure>;
 }
 
 function BuyerList({ buyers, total, href, open }: {

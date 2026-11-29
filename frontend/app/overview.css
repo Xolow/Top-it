@@ -4,36 +4,11 @@
 .overview-page .report-title h1 { font-size: clamp(1.5rem, 2.3vw, 2rem); }
 .overview-page .report-title p { margin-top: .25rem; font-size: .85rem; }
 .overview-page .report-content { gap: .6rem; }
-.overview-snow-toggle { flex: 0 0 auto; min-width: 2.75rem; margin-inline-start: auto; justify-content: center; padding-inline: .65rem; }
-.overview-snow-toggle[aria-pressed="true"] { --frame-fill: var(--report-accent-soft); }
-.overview-page .report-header > .month-menu { min-width: 0; margin-left: 0; }
-
-.overview-snow {
-  position: fixed; inset-block: 0; inset-inline: var(--sidebar-width, 18rem) 0; z-index: 1;
-  pointer-events: none; overflow: hidden; contain: strict;
-}
-.overview-snow-particle {
-  position: absolute; top: 0;
-  width: var(--snow-size); height: var(--snow-size);
-  border-radius: 50%; background: #9fb8cf;
-  animation: overview-snow-fall var(--snow-duration) linear var(--snow-delay) infinite;
-}
-@keyframes overview-snow-fall {
-  from { transform: translate3d(0, -16px, 0); }
-  25% { transform: translate3d(calc(var(--snow-drift) * .25 + var(--snow-sway) * .6), calc(25dvh - 8px), 0); }
-  50% { transform: translate3d(calc(var(--snow-drift) * .5 - var(--snow-sway) * .5), 50dvh, 0); }
-  75% { transform: translate3d(calc(var(--snow-drift) * .75 + var(--snow-sway) * .25), calc(75dvh + 8px), 0); }
-  to { transform: translate3d(var(--snow-drift), calc(100dvh + 16px), 0); }
-}
-@media (max-width: 57rem) {
-  .overview-snow { inset-inline-start: 0; }
-  .overview-snow-particle:nth-child(n + 21) { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .overview-snow { display: none; }
-}
+.overview-page .report-header > .month-menu { min-width: 0; }
 
 .vip-details { display: grid; gap: 1rem; min-width: 0; }
+.pixel-field.vip-kpi { --frame-edge: var(--report-border); --frame-fill: var(--report-tint); }
+.vip-kpi[data-highlight] { --frame-edge: var(--menu-outline); --frame-fill: var(--report-accent-soft); }
 .vip-spend-filters, .vip-spend-footer {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem .75rem;
 }

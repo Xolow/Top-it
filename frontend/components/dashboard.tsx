@@ -11,12 +11,12 @@ import { DataPulseLogo } from "./data-pulse-logo";
 import { PixelMenu } from "./pixel-menu";
 import { BasketChart, VisitChart, date, money } from "./charts";
 import { ACTIVE, RISK, SHORT, SegmentLabel } from "./customer-segment";
-import { DashboardSnow } from "./dashboard-snow";
 import { ComparisonInsights, HistoricalValidation, PrioritiesPanel, revenueFactors } from "./insights";
 import { LeadershipPanel } from "./leadership";
 import { LeadershipFilters } from "./leadership-filters";
 import { PulseHub, PulseScreen } from "./pulse-panels";
 import { receiptColumns } from "./receipt-columns";
+import { ReceiptDisclosure } from "./receipt-disclosure";
 import { VipSpendTable } from "./vip-spend-table";
 import { WidgetBoard, type OverviewWidget } from "./widget-board";
 import type { BuyerEvidence, ScopedReceipt } from "../data/analytics";
@@ -127,6 +127,7 @@ function ReportLink({ to, navigate, children, target = "", className, current, s
   to: string; navigate: Navigate; children: ReactNode; target?: FocusTarget; className?: string; current?: boolean; section?: string;
 }) {
   return <Link href={to} className={className} data-section={section} aria-current={current ? "page" : undefined} scroll={false} prefetch={target === "detail" ? false : undefined}
+    onClick={event => event.stopPropagation()}
     onNavigate={event => { event.preventDefault(); navigate(to, target, section); }}>{children}</Link>;
 }
 
@@ -140,7 +141,8 @@ function ClientTable({ rows, selectedId, navigate, clientHref, overview = false,
         <th scope="col">ID и сегмент</th><th scope="col">R · Пауза</th><th scope="col">F · Чеки</th>
         <th scope="col">M · Траты</th><th scope="col">Средний чек</th><th scope="col">Причины риска</th>
       </tr></thead>
-      <tbody>{rows.map(p => <tr key={p.id} data-selected={p.id === selectedId || undefined}>
+      <tbody>{rows.map(p => <tr key={p.id} data-selected={p.id === selectedId || undefined}
+        onClick={() => navigate(clientHref(p.id), "detail")}>
         <th scope="row"><ReportLink navigate={navigate} to={clientHref(p.id)} className="client-id" target="detail"
           current={!overview && p.id === selectedId}>#{p.id}</ReportLink><SegmentLabel segment={p.segment} /></th>
         <td>{days(p.pause)}</td>
@@ -263,34 +265,30 @@ function SliceSkeleton({ section }: { section: string }) {
   const kind = sliceKind(section);
   if (kind === "overview") {
     return <div className="slice-skeleton slice-skeleton-overview" aria-hidden="true">
-      <div className="sk" /><div className="sk" /><div className="sk sk-accent" /><div className="sk" /><div className="sk" />
+      <div className="sk" /><div className="sk" /><div className="sk" /><div className="sk" /><div className="sk" />
     </div>;
   }
   if (kind === "split") {
     return <div className="slice-skeleton slice-skeleton-split" aria-hidden="true">
       <div className="sk sk-main" />
-      <div className="slice-skeleton-stack"><div className="sk sk-side" /><div className="sk sk-side sk-accent" /></div>
+      <div className="slice-skeleton-stack"><div className="sk sk-side" /><div className="sk sk-side" /></div>
     </div>;
   }
   if (kind === "leadership") {
     return <div className="slice-skeleton slice-skeleton-leadership" aria-hidden="true">
       <div className="sk sk-filters" />
-      <div className="slice-skeleton-kpis"><div className="sk" /><div className="sk" /><div className="sk sk-accent" /><div className="sk" /></div>
+      <div className="slice-skeleton-kpis"><div className="sk" /><div className="sk" /><div className="sk" /><div className="sk" /></div>
       <div className="sk sk-panel" /><div className="sk sk-panel" />
     </div>;
   }
   if (kind === "retention") {
     return <div className="slice-skeleton" aria-hidden="true">
-      <div className="slice-skeleton-cards"><div className="sk" /><div className="sk sk-accent" /><div className="sk" /></div>
+      <div className="slice-skeleton-cards"><div className="sk" /><div className="sk" /><div className="sk" /></div>
       <div className="slice-skeleton-split"><div className="sk sk-side" /><div className="sk sk-side" /></div>
     </div>;
   }
   return <div className="slice-skeleton" aria-hidden="true">
-    <div className="sk sk-sheet">
-      <span className="sk-line" /><span className="sk-line short" />
-      <span className="sk-row"><i /><i /><i className="sk-mark" /></span>
-      <span className="sk-line" /><span className="sk-line" /><span className="sk-line" /><span className="sk-line short" />
-    </div>
+    <div className="sk sk-sheet" />
   </div>;
 }
 
@@ -718,17 +716,21 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
           <div className="overview-s6"><dt>Базовый месяц</dt><dd>{money(riskSummary.baseline_spend)}</dd></div>
         </>}
       </dl>,
-      details: <div className="vip-details">
-        <div className="report-kpis">
+      details: <div className="vip-details @container">
+        <dl className="grid min-w-0 gap-3 @xl:grid-cols-3">
           {[
             { value: fmt.format(vipCount), label: isPerson ? "VIP-покупатели" : isClient ? "VIP-клиенты" : "VIP-домохозяйства", note: "Все VIP-сегменты", icon: UsersRound },
             { value: fmt.format(riskCount), label: "В зоне риска", note: riskSummary ? `Траты в базовом окне · ${money(riskSummary.baseline_spend)}` : "Снизилась частота или выросла пауза", icon: TrendingDown },
             { value: percent(riskPct), label: "Доля VIP в зоне риска", note: `Активных VIP · ${fmt.format(activeCount)}`, icon: Target },
-          ].map(({ value, label, note, icon: Icon }, index) => <div className={`report-kpi ${index === 1 ? "highlight-kpi" : ""}`} key={label}>
-            <div><span>{label}</span><Icon size={18} aria-hidden /></div>
-            <strong>{value}</strong><small>{note}</small>
+          ].map(({ value, label, note, icon: Icon }, index) => <div className="pixel-field vip-kpi p-4" data-highlight={index === 1 ? "" : undefined} key={label}>
+            <dt className="flex items-start justify-between gap-2 text-sm font-medium">
+              <span>{label}</span>
+              <Icon className="shrink-0 text-[var(--report-accent-text)]" size={18} aria-hidden />
+            </dt>
+            <dd className="mt-2 font-[family-name:var(--report-display)] text-2xl leading-tight font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">{value}</dd>
+            <dd className="mt-2 text-xs leading-normal text-[var(--report-muted)]">{note}</dd>
           </div>)}
-        </div>
+        </dl>
         <VipSpendTable people={data.people} clientHref={clientHref}
           baselineLabel={monthComparison ? month(monthComparison.baseline_start) : "Базовый период"}
           currentLabel={monthComparison ? month(monthComparison.current_start) : "Текущий период"} />
@@ -868,7 +870,6 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
 
     <main className="report-main" id="report-main" tabIndex={-1}>
       <header className="report-header">
-        {tab.key === "overview" && <DashboardSnow />}
         <PixelMenu label={data.comparison ? "Сравнение месяцев" : "Дата среза"} value={data.day}
           options={dates.map(day => ({ value: day, label: comparisons[day] ? `${month(comparisons[day].baseline_start)} — ${month(comparisons[day].current_start)}` : showDate(day) }))}
           onChange={day => navigate(href(tab.key, { day }))} />
@@ -1345,8 +1346,7 @@ function ReceiptLines({ lines, receiptId, day, expanded }: {
   lines: BasketLine[]; receiptId?: string; day?: string; expanded?: boolean;
 }) {
   if (!lines.length) return null;
-  return <details className="basket-lines" open={expanded}>
-    <summary>Товарные строки · {fmt.format(lines.length)}</summary>
+  return <ReceiptDisclosure key={receiptId || day} count={lines.length} expanded={expanded}>
     <p className="report-hint">Цена за единицу рассчитана как сумма строки, делённая на количество.</p>
     <ScrollableTable label="Товарные строки чека">
       <table className="client-table basket-line-table" aria-label="Товарные строки чека">
@@ -1362,5 +1362,5 @@ function ReceiptLines({ lines, receiptId, day, expanded }: {
         </tr>)}</tbody>
       </table>
     </ScrollableTable>
-  </details>;
+  </ReceiptDisclosure>;
 }
