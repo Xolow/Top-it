@@ -16,6 +16,7 @@ import type { InsightsHref } from "../data/insights-types";
 import type { PulseExample, PulseView, PublicFlow, PublicSubstitution } from "../data/pulse/view.ts";
 import type { OutageReport } from "../data/pulse/outage.ts";
 import type { WeekdayReport } from "../data/pulse/weekdays.ts";
+import { receiptColumns } from "./receipt-columns";
 
 function Go({ to, open, children }: { to: string; open: (path: string) => void; children: ReactNode }) {
   return <Link href={to} className="report-link" prefetch={false} scroll={false} onNavigate={(event) => { event.preventDefault(); open(to); }}>{children}</Link>;
@@ -38,12 +39,11 @@ function Method({ children }: { children: ReactNode }) {
 
 function Lines({ example }: { example: PulseExample }) {
   if (!example.lines.length) return null;
-  const columns = ["id_строки", "номер_чека", "дата_время", "точка_питания", "блюдо", "категория", "количество", "цена_за_единицу", "сумма_строки"];
   return <div className="pixel-table">
     <p className="leadership-note">{example.role}. Доступно чеков: {formatCount(example.available)}. Показан первый по дате и номеру, чек №{example.basketId}.</p>
     <div className="client-table-wrap" role="region" tabIndex={0} aria-label={example.role}>
       <table className="client-table basket-line-table">
-        <thead><tr>{columns.map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+        <thead><tr>{receiptColumns.map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
         <tbody>{example.lines.map((line) => <tr key={line.source_row}>
           <td>{line.source_row}</td><td>{line.basket_id}</td><td>{line.purchase_datetime || example.day}</td>
           <td>{line.store_id ? `Магазин №${line.store_id}` : "—"}</td>

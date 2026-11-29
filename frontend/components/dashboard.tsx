@@ -5,25 +5,25 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, useTransition, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   ArrowRight, ArrowUpRight, CircleAlert,
-  Search, X,
+  Search, Target, TrendingDown, UsersRound, X,
 } from "lucide-react";
 import { DataPulseLogo } from "./data-pulse-logo";
 import { PixelMenu } from "./pixel-menu";
 import { BasketChart, TrendChart, VisitChart, date, money } from "./charts";
+import { ACTIVE, RISK, SHORT, SegmentLabel } from "./customer-segment";
 import { ComparisonInsights, HistoricalValidation, PrioritiesPanel, revenueFactors } from "./insights";
 import { LeadershipPanel } from "./leadership";
 import { LeadershipFilters } from "./leadership-filters";
 import { PulseHub, PulseScreen } from "./pulse-panels";
+import { receiptColumns } from "./receipt-columns";
+import { VipSpendTable } from "./vip-spend-table";
+import { WidgetBoard, type OverviewWidget } from "./widget-board";
+import type { BuyerEvidence, ScopedReceipt } from "../data/analytics";
+import type { InsightsFilters, InsightsHref, LeadershipReport, OverviewReport, PriorityRow, ValidationRow } from "../data/insights-types";
 import { pulseSection } from "../data/pulse/contract.ts";
 import type { PulseView } from "../data/pulse/view.ts";
-import { WidgetBoard, type OverviewWidget } from "./widget-board";
-import type { BuyerEvidence } from "../data/analytics";
-import type { InsightsFilters, InsightsHref, LeadershipReport, OverviewReport, PriorityRow, ValidationRow } from "../data/insights-types";
 import type { BasketLine, Category, DashboardSlice, Detail, MonthComparison, Person, SegmentSummary } from "../data/types";
 
-const RISK = "VIP в зоне риска";
-const ACTIVE = "Активные VIP";
-const SHORT = "VIP: мало истории";
 const tabs: { key: string; label: string; title: string; description: string }[] = [
   { key: "overview", label: "Обзор", title: "Уходящие лидеры", description: "Изменения в покупках VIP-домохозяйств" },
   { key: "clients", label: "Клиенты", title: "Домохозяйства", description: "Реестр VIP, сигналы риска и история покупок" },
@@ -96,12 +96,6 @@ function State({ title, children, alert = false }: { title: string; children?: R
   </div>;
 }
 
-function Segment({ segment }: { segment: string }) {
-  return <span className={`segment-label ${segment === RISK ? "segment-risk" : segment === ACTIVE ? "segment-active" : ""}`}>
-    <span aria-hidden />{segment === RISK ? "В зоне риска" : segment === ACTIVE ? "Активные VIP" : segment === SHORT ? "Мало истории" : segment}
-  </span>;
-}
-
 function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return <div className="panel-heading"><h2>{title}</h2>{children && <p>{children}</p>}</div>;
 }
@@ -112,11 +106,13 @@ function Legend({ items }: { items: [string, string][] }) {
   </div>;
 }
 
-function RecentVisits({ visits }: { visits: Detail["visits"] }) {
+function RecentVisits({ visits, receiptLink }: {
+  visits: Detail["visits"]; receiptLink?: (id: string) => ReactNode;
+}) {
   if (!visits.length) return <State title="Чеков в срезе нет" />;
   return <ul className="visit-list">
     {visits.map(v => <li key={v.receipt}>
-      <div><strong>{date(v.day)}</strong><span>Чек №{v.receipt}</span></div>
+      <div><strong>{date(v.day)}</strong>{receiptLink?.(v.receipt) ?? <span>Чек №{v.receipt}</span>}</div>
       <div><strong>{money(v.value)}</strong>{v.gap_days != null && <span>Через {days(v.gap_days)} после прошлого</span>}</div>
     </li>)}
   </ul>;
@@ -151,7 +147,7 @@ function ClientTable({ rows, selectedId, navigate, clientHref, overview = false,
       </tr></thead>
       <tbody>{rows.map(p => <tr key={p.id} data-selected={p.id === selectedId || undefined}>
         <th scope="row"><ReportLink navigate={navigate} to={clientHref(p.id)} className="client-id" target="detail"
-          current={!overview && p.id === selectedId}>#{p.id}</ReportLink><Segment segment={p.segment} /></th>
+          current={!overview && p.id === selectedId}>#{p.id}</ReportLink><SegmentLabel segment={p.segment} /></th>
         <td>{days(p.pause)}</td>
         <td><span className="rfm-count">{fmt.format(p.frequency ?? p.base + p.now)}</span>
           <span className={`rfm-window${isNegative(p) ? " trend-down" : ""}`}><span className="sr-only">Базовое окно </span>
@@ -179,7 +175,7 @@ function SegmentComparison({ segments, isClient, isPerson }: { segments: Segment
           <th scope="col">Траты</th><th scope="col">Средний чек</th>
         </tr></thead>
         <tbody>{segments.map(s => <tr key={s.segment} data-risk={s.segment === RISK || undefined}>
-          <th scope="row"><Segment segment={s.segment} /></th>
+          <th scope="row"><SegmentLabel segment={s.segment} /></th>
           <td>{fmt.format(s.households)}</td><td>{fmt.format(s.purchases)}</td>
           <td>{money(s.monetary)}</td><td>{money(s.average_check)}</td>
         </tr>)}</tbody>
@@ -303,11 +299,18 @@ function SliceSkeleton({ section }: { section: string }) {
   </div>;
 }
 
+type ExactReceipt = {
+  id: string;
+  buyerId?: string;
+  data?: ScopedReceipt & { lines: BasketLine[] };
+};
+
 export function Dashboard({ data, dates, comparisons, initialSection, selectedId, unavailableClient, detail,
-  filters, overview, leadership, evidence, validationRows, priorities, pulse }: {
+  filters, overview, leadership, evidence, exactReceipt, validationRows, priorities, pulse }: {
   data: DashboardSlice; dates: string[]; comparisons: Record<string, MonthComparison>; initialSection?: string; selectedId?: string; unavailableClient?: string;
   detail?: Detail;
   filters: InsightsFilters; overview?: OverviewReport; leadership?: LeadershipReport; evidence?: BuyerEvidence; validationRows: ValidationRow[];
+  exactReceipt?: ExactReceipt;
   priorities?: { rows: PriorityRow[]; total: number };
   pulse?: PulseView | null;
 }) {
@@ -592,8 +595,8 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
       params.delete("store");
       params.delete("category");
     }
+    if (destination !== tab.key) params.delete("receipt");
     if (destination === "overview") {
-      params.delete("receipt");
       params.delete("drill");
     }
     params.set("date", data.day);
@@ -664,7 +667,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
     if (overview) {
       const { baseline, current, salesPercent, salesPerDayPercent } = overview.summary;
       widgets.push({
-        id: "revenue", title: "Что изменило выручку", defaultWidth: 6, minWidth: 4, defaultHeight: 168, maxHeight: 360,
+        id: "revenue", title: "Что изменило выручку", defaultWidth: 6, minWidth: 4, defaultHeight: 168,
         content: baseline.purchases || current.purchases ? <div className="overview-summary">
           <dl className="overview-revenue">
             <div>
@@ -695,7 +698,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
       });
     }
     if (monthComparison) widgets.push({
-      id: "months", title: "Сравнение месяцев", defaultVisible: !overview, minWidth: 3, maxHeight: overview ? 256 : 220,
+      id: "months", title: "Сравнение месяцев", defaultVisible: !overview, minWidth: 3,
       content: <dl className="overview-stats">
         <div><dt>Чеки</dt><dd>{fmt.format(monthComparison.baseline.purchases)} → {fmt.format(monthComparison.current.purchases)}</dd></div>
         <div className="overview-s1"><dt>Покупатели</dt><dd>{fmt.format(monthComparison.baseline.households)} → {fmt.format(monthComparison.current.households)}</dd></div>
@@ -709,7 +712,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
       details: <MonthComparisonPanel comparison={monthComparison} isClient={isClient} isPerson={isPerson} report={overview} />,
     });
     widgets.push({
-      id: "vip", title: "Показатели VIP", defaultWidth: 3, minWidth: 3, defaultHeight: 168, maxHeight: 284,
+      id: "vip", title: "Показатели VIP", defaultWidth: 3, minWidth: 3, defaultHeight: 168,
       content: <dl className="overview-stats">
         <div><dt>Всего VIP</dt><dd>{fmt.format(vipCount)}</dd></div>
         <div><dt>В зоне риска</dt><dd>{fmt.format(riskCount)} · {percent(riskPct)}</dd></div>
@@ -722,12 +725,26 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
           <div className="overview-s6"><dt>Базовый месяц</dt><dd>{money(riskSummary.baseline_spend)}</dd></div>
         </>}
       </dl>,
+      details: <div className="vip-details">
+        <div className="report-kpis">
+          {[
+            { value: fmt.format(vipCount), label: isPerson ? "VIP-покупатели" : isClient ? "VIP-клиенты" : "VIP-домохозяйства", note: "Все VIP-сегменты", icon: UsersRound },
+            { value: fmt.format(riskCount), label: "В зоне риска", note: riskSummary ? `Траты в базовом окне · ${money(riskSummary.baseline_spend)}` : "Снизилась частота или выросла пауза", icon: TrendingDown },
+            { value: percent(riskPct), label: "Доля VIP в зоне риска", note: `Активных VIP · ${fmt.format(activeCount)}`, icon: Target },
+          ].map(({ value, label, note, icon: Icon }, index) => <div className={`report-kpi ${index === 1 ? "highlight-kpi" : ""}`} key={label}>
+            <div><span>{label}</span><Icon size={18} aria-hidden /></div>
+            <strong>{value}</strong><small>{note}</small>
+          </div>)}
+        </div>
+        <VipSpendTable people={data.people} clientHref={clientHref}
+          baselineLabel={monthComparison ? month(monthComparison.baseline_start) : "Базовый период"}
+          currentLabel={monthComparison ? month(monthComparison.current_start) : "Текущий период"} />
+      </div>,
     });
     if (data.validation) {
       const result = data.validation;
       widgets.push({
         id: "validation", title: "Историческая проверка", defaultWidth: 3, minWidth: 3, defaultHeight: 168,
-        maxHeight: result.available ? 250 : 208,
         content: <div className="overview-summary">
           <p>{filters.goal === "no_purchase" ? "Нет покупок за 28 дней" : "Частота снизилась вдвое"}</p>
           {result.available ? <dl className="overview-stats">
@@ -764,7 +781,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
           : <State title="Динамики за этот период нет" />}
       </section>,
     }, {
-      id: "basket", title: "Изменение корзины", defaultWidth: 4, minWidth: 3, defaultHeight: 168, maxHeight: 268,
+      id: "basket", title: "Изменение корзины", defaultWidth: 4, minWidth: 3, defaultHeight: 168,
       content: <div className="overview-summary">
         <p>{selected ? `${unit} #${selected.id}` : "Категории выбранного покупателя"}</p>
         {categories.length ? <ul className="overview-list overview-basket-list">
@@ -786,7 +803,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
         </ReportLink>}
       </section>,
     }, {
-      id: "buyers", title: "Покупатели в зоне риска", defaultWidth: 4, minWidth: 3, defaultHeight: 168, maxHeight: 268,
+      id: "buyers", title: "Покупатели в зоне риска", defaultWidth: 4, minWidth: 3, defaultHeight: 168,
       content: <div className="overview-summary">
         <p>Наибольшие траты за период RFM</p>
         {riskList.length ? <>
@@ -810,7 +827,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
       </section>,
     });
     if (data.segments?.length) widgets.push({
-      id: "segments", title: "Сравнение сегментов", defaultVisible: false, minWidth: 3, maxHeight: 256,
+      id: "segments", title: "Сравнение сегментов", defaultVisible: false, minWidth: 3,
       content: <dl className="overview-stats">{data.segments.slice(0, 4).map((segment, index) => <div key={segment.segment}
         className={index ? `overview-s${index}` : undefined}>
         <dt>{segment.segment}</dt><dd>{fmt.format(segment.households)}</dd>
@@ -823,7 +840,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
       details: <SegmentComparison segments={data.segments} isClient={isClient} isPerson={isPerson} />,
     });
     if (data.hypotheses?.length) widgets.push({
-      id: "hypotheses", title: "Гипотезы об изменении покупок", defaultVisible: false, minWidth: 3, maxHeight: 236,
+      id: "hypotheses", title: "Гипотезы об изменении покупок", defaultVisible: false, minWidth: 3,
       content: <div className="overview-summary">
         <dl className="overview-stats">
           <div><dt>Гипотезы со сравнением</dt><dd>{data.hypotheses.filter(hypothesis => hypothesis.delta_pp != null).length}</dd></div>
@@ -935,7 +952,7 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
             <section className="report-panel">
               <div className="report-panel-row">
                 <h2 ref={detailHeading} tabIndex={-1}>{selected ? `${unit} #${selected.id}` : unit}</h2>
-                {unavailableClient ? buyerInput : selected && <Segment segment={selected.segment} />}
+                {unavailableClient ? buyerInput : selected && <SegmentLabel segment={selected.segment} />}
               </div>
               {missingClient || (selected ? <>
                 {selected.reason && <p className="client-reason"><CircleAlert size={15} aria-hidden />{selected.reason}</p>}
@@ -953,9 +970,15 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
             </section>
           </div>}
 
-          {tab.key === "baskets" && evidence && <EvidencePanel evidence={evidence} filters={filters} href={insightsHref} navigate={navigate} buyerInput={buyerInput} />}
+          {tab.key === "baskets" && exactReceipt && <ExactReceiptPanel receipt={exactReceipt} unit={unit}
+            category={filters.category} navigate={navigate} headingRef={detailHeading}
+            backHref={section => insightsHref({
+              section, client: exactReceipt.buyerId, receipt: null, drill: exactReceipt.buyerId && !selected ? "1" : null,
+            })} />}
 
-          {tab.key === "baskets" && !evidence && <div className="report-grid basket-grid">
+          {tab.key === "baskets" && !exactReceipt && evidence && <EvidencePanel evidence={evidence} filters={filters} href={insightsHref} navigate={navigate} buyerInput={buyerInput} />}
+
+          {tab.key === "baskets" && !exactReceipt && !evidence && <div className="report-grid basket-grid">
             <section className="report-panel">
               <div className="report-panel-row">
                 <Heading title="Расходы по категориям">Последняя покупка и среднее по предыдущим чекам, ₽</Heading>
@@ -980,7 +1003,9 @@ export function Dashboard({ data, dates, comparisons, initialSection, selectedId
             </section>
             <div className="report-stack">
               <section className="report-panel"><Heading title="Последние чеки">Суммы и интервалы между покупками</Heading>
-                <RecentVisits visits={detail?.visits ?? []} />
+                <RecentVisits visits={detail?.visits ?? []} receiptLink={selected && (receipt => <ReportLink
+                  navigate={navigate} to={insightsHref({ section: "baskets", client: selected.id, drill: "1", receipt })}
+                  target="detail" className="report-link">Чек №{receipt}</ReportLink>)} />
               </section>
               {detail && <LastBasket detail={detail} />}
             </div>
@@ -1076,6 +1101,43 @@ function LastBasket({ detail }: { detail: Detail }) {
   </section>;
 }
 
+function ExactReceiptPanel({ receipt, unit, category, navigate, headingRef, backHref }: {
+  receipt: ExactReceipt;
+  unit: string;
+  category: string;
+  navigate: Navigate;
+  headingRef: React.Ref<HTMLHeadingElement>;
+  backHref: (section: "baskets" | "clients") => string;
+}) {
+  const { id, buyerId, data } = receipt;
+  const buyer = buyerId ? `${unit} #${buyerId}` : undefined;
+  const title = id ? `Чек №${id}` : "Чек";
+  return <section className="report-panel">
+    <div className="report-panel-row">
+      <div className="panel-heading">
+        <h2 ref={headingRef} tabIndex={-1}>{data ? title : `${title} недоступен`}</h2>
+        {buyer && <p>{buyer}</p>}
+      </div>
+      <div className="report-panel-row">
+        <ReportLink to={backHref("baskets")} navigate={navigate} target="heading" className="report-link">К списку чеков</ReportLink>
+        {buyer && <ReportLink to={backHref("clients")} navigate={navigate} target="detail"
+          className="report-link">К карточке покупателя</ReportLink>}
+      </div>
+    </div>
+    {data ? <>
+      <dl className="rfm-metrics basket-totals">
+        <div><dt>Дата покупки</dt><dd>{showDate(data.day)}</dd></div>
+        {data.store && <div><dt>Магазин</dt><dd>№{data.store}</dd></div>}
+        <div><dt>{category ? "Сумма по категории" : "Сумма чека"}</dt><dd>{money(data.sales)}</dd></div>
+      </dl>
+      {category && <p className="report-hint">В сумме и строках чека показана категория «{category}».</p>}
+      {data.lines.length
+        ? <ReceiptLines lines={data.lines} receiptId={data.id} day={data.day} expanded />
+        : <State title="Товарные строки недоступны">В публикации доступны сведения о чеке.</State>}
+    </> : <State title="В выбранном срезе нет сведений об этом чеке покупателя" alert />}
+  </section>;
+}
+
 function EvidencePanel({ evidence, filters, href, navigate, person, buyerInput }: {
   evidence: BuyerEvidence; filters: InsightsFilters; href: InsightsHref; navigate?: Navigate; person?: Person; buyerInput?: ReactNode;
 }) {
@@ -1084,6 +1146,7 @@ function EvidencePanel({ evidence, filters, href, navigate, person, buyerInput }
   return <section className="report-panel">
     <div className="report-panel-row">
       <Heading title={`Человек #${id}`}>{scope}</Heading>
+      {person && <SegmentLabel segment={person.segment} />}
       {buyerInput}
       <Link className="report-link" href={href({ section: navigate ? "clients" : "priorities" })} prefetch={false}>
         {navigate ? "К карточке покупателя" : "К приоритетам"}
@@ -1142,14 +1205,12 @@ function ReceiptLines({ lines, receiptId, day, expanded }: {
   lines: BasketLine[]; receiptId?: string; day?: string; expanded?: boolean;
 }) {
   if (!lines.length) return null;
-  const columns = ["id_строки", "номер_чека", "дата_время", "точка_питания", "блюдо",
-    "категория", "количество", "цена_за_единицу", "сумма_строки"];
   return <details className="basket-lines" open={expanded}>
     <summary>Товарные строки · {fmt.format(lines.length)}</summary>
     <p className="report-hint">Цена за единицу рассчитана как сумма строки, делённая на количество.</p>
     <ScrollableTable label="Товарные строки чека">
       <table className="client-table basket-line-table" aria-label="Товарные строки чека">
-        <thead><tr>{columns.map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+        <thead><tr>{receiptColumns.map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
         <tbody>{lines.map(line => <tr key={line.source_row}>
           <td>{line.source_row}</td><td>{line.basket_id ?? receiptId ?? "—"}</td>
           <td>{line.purchase_datetime || day || "—"}</td>

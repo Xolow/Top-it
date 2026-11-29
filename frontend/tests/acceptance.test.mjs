@@ -67,6 +67,7 @@ const seen = (locator) => locator.first().waitFor();
 const exact = (page, text) => page.getByText(text, { exact: true });
 const normalized = (value) => value.replace(/\s+/g, " ");
 const quantityFormatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+const receiptHeaders = ["ID", "Номер чека", "Дата и время", "Магазин", "Товар", "Категория", "Количество", "Цена за единицу", "Сумма строки"];
 
 async function offlineBrowser(width, check) {
   const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: "reduce" });
@@ -92,6 +93,56 @@ async function offlineBrowser(width, check) {
 test("Месячные срезы: RFM, сегменты, корзины и переходы", async () => {
   assert.ok(active.comparison, "Нужна публикация сравнения месяцев");
   await checkMonthSnapshot();
+});
+
+test("VIP: зоны и траты каждого покупателя", async () => {
+  const february = activeSlices.find(slice => slice.day === "2017-02-28");
+  assert.ok(february, "Нужен февральский срез");
+  const groups = [
+    ["В зоне риска", "VIP в зоне риска", "risk"],
+    ["Мало истории", "VIP: мало истории", "short"],
+    ["Активные VIP", "Активные VIP", "active"],
+  ];
+  for (const width of [1440, 390]) await offlineBrowser(width, async page => {
+    await page.goto(route("overview", february.day));
+    await page.getByRole("button", { name: "Подробности: Показатели VIP" }).click();
+    const filters = page.getByRole("group", { name: "Зоны VIP" });
+    const table = page.getByRole("table", { name: "Траты VIP по покупателям" });
+    const search = page.getByLabel("Поиск VIP по ID");
+    await seen(table);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    assert.equal(await filters.getByRole("button", { name: /^В зоне риска/ }).getAttribute("aria-pressed"), "true");
+    const firstBuyer = await table.getByRole("link").first().innerText();
+    const pages = page.getByRole("group", { name: "Страницы таблицы" });
+    await pages.getByRole("button", { name: "Далее", exact: true }).click();
+    assert.notEqual(await table.getByRole("link").first().innerText(), firstBuyer);
+    for (const [label, segment, zone] of groups) {
+      const people = february.people.filter(person => person.segment === segment);
+      assert.ok(people.length, `В феврале нужны покупатели: ${label}`);
+      const button = filters.getByRole("button", { name: new RegExp("^" + label) });
+      await button.click();
+      assert.equal(await button.getAttribute("aria-pressed"), "true");
+      const person = people[0];
+      await search.fill("#" + person.id);
+      const row = table.getByRole("row").filter({ has: page.getByRole("link", { name: "#" + person.id, exact: true }) });
+      await seen(row);
+      const amounts = (await row.getByRole("cell").allTextContents()).slice(1).map(normalized);
+      assert.deepEqual(amounts, [person.baseline_spend, person.current_spend, person.total].map(formatRub));
+      assert.equal(await row.locator(`.segment-label[data-zone="${zone}"]`).count(), 1);
+      await search.fill("");
+    }
+    await filters.getByRole("button", { name: /^Все VIP/ }).click();
+    const short = february.people.find(person => person.segment === "VIP: мало истории");
+    await search.fill("#" + short.id);
+    await table.getByRole("link", { name: "#" + short.id, exact: true }).click();
+    await page.waitForURL(url => url.searchParams.get("section") === "clients" && url.searchParams.get("client") === short.id && url.searchParams.get("date") === february.day);
+    await seen(page.getByRole("heading", { name: `Человек #${short.id}` }));
+    const registry = page.getByRole("table", { name: "Таблица RFM покупателей" });
+    const buyerRow = registry.getByRole("row").filter({ has: page.getByRole("link", { name: "#" + short.id, exact: true }) });
+    assert.equal(await buyerRow.locator('.segment-label[data-zone="short"]').count(), 1);
+    assert.equal(await page.locator('.report-panel-row .segment-label[data-zone="short"]').count(), 1);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  });
 });
 
 test("Быстрое переключение разделов оставляет последнюю выбранную вкладку", async () => {
@@ -231,6 +282,19 @@ test("Мобильная вёрстка, крупный текст и перех
       await nav(page, "Клиенты").focus();
       await page.keyboard.press("Enter");
       await seen(page.getByRole("heading", { name: `${active.source === "Complete Journey 2.0" && active.comparison ? "Человек" : active.analysis_unit === "client" ? "Клиент" : "Домохозяйство"} #${client}` }));
+      const registry = page.locator(".registry-grid .client-table-wrap");
+      const registryBounds = await registry.evaluate(region => {
+        const main = region.closest("main");
+        region.scrollTop = region.scrollHeight;
+        return {
+          rows: region.querySelectorAll("tbody tr").length,
+          unreachable: region.scrollHeight - region.scrollTop - region.clientHeight,
+          extraPage: document.documentElement.scrollHeight - Math.max(innerHeight, main.getBoundingClientRect().bottom + scrollY),
+        };
+      });
+      assert.equal(registryBounds.rows, active.people.length);
+      assert.ok(registryBounds.unreachable <= 1, "В реестре можно дойти до последней строки");
+      assert.ok(registryBounds.extraPage <= 1, `Пустая прокрутка под реестром: ${registryBounds.extraPage} px`);
       for (const [name, heading] of [
         ["Корзины", "Состав последнего чека"], ["Удержание", "Гипотезы об изменении покупок"],
         ["Обзор", "Что изменило выручку"],
@@ -265,6 +329,45 @@ const formatCount = value => normalized(new Intl.NumberFormat("ru-RU", { maximum
 const monthLabel = value => new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(value + "T00:00:00Z")).replace(" г.", "");
 const dateLabel = value => value.split("-").reverse().join(".");
 const precedingDate = value => { const date = new Date(value + "T00:00:00Z"); date.setUTCDate(date.getUTCDate() - 1); return date.toISOString().slice(0, 10); };
+
+test("Последние чеки открывают состав выбранной покупки и карточку её покупателя", async () => {
+  assert.ok(nativePerson);
+  const detail = active.details[nativePerson.id];
+  const visit = detail.visits.find(item => item.receipt !== detail.totals.basket_id);
+  assert.ok(visit, "Для проверки нужны разные чеки одного покупателя");
+  await offlineBrowser(1440, async page => {
+    const open = async (id, receipt) => {
+      await page.goto(route("baskets", active.day, id));
+      await page.getByRole("link", { name: `Чек №${receipt}`, exact: true }).click();
+      await seen(page.getByRole("heading", { name: `Чек №${receipt}`, exact: true }));
+      await seen(page.getByText(`Человек #${id}`, { exact: true }));
+      const lines = page.getByRole("table", { name: "Товарные строки чека" });
+      await seen(lines);
+      assert.deepEqual(await lines.getByRole("columnheader").allTextContents(), receiptHeaders);
+      const ids = await lines.locator("tbody td:nth-child(2)").allTextContents();
+      assert.ok(ids.length > 0);
+      assert.ok(ids.every(value => value === receipt), "Товары должны принадлежать выбранному чеку");
+      assert.equal(new URL(page.url()).searchParams.get("date"), active.day);
+    };
+
+    await open(nativePerson.id, visit.receipt);
+    await page.getByRole("link", { name: "К списку чеков", exact: true }).click();
+    await seen(page.getByRole("heading", { name: "Последние чеки", exact: true }));
+    await page.getByRole("link", { name: `Чек №${visit.receipt}`, exact: true }).click();
+    await page.getByRole("link", { name: "К карточке покупателя", exact: true }).click();
+    await seen(page.getByRole("heading", { name: `Человек #${nativePerson.id}`, exact: true }));
+
+    const older = active.people.flatMap(person => (active.details[person.id]?.visits ?? [])
+      .filter(item => item.day < active.comparison.baseline_start).map(item => ({ person, item })))[0];
+    if (older) await open(older.person.id, older.item.receipt);
+
+    const other = active.people.find(person => person.id !== nativePerson.id && active.details[person.id]?.visits?.length);
+    assert.ok(other);
+    await page.goto(route("baskets", active.day, other.id) + "&drill=1&receipt=" + encodeURIComponent(visit.receipt));
+    await seen(page.getByText(`Чек №${visit.receipt} недоступен`, { exact: true }));
+    assert.equal(await page.getByRole("table", { name: "Товарные строки чека" }).count(), 0);
+  });
+});
 
 async function assertMonthPanel(page, slice) {
   const c = slice.comparison;
@@ -301,19 +404,33 @@ async function checkMonthSnapshot() {
     await assertMonthPanel(page, active);
     await page.getByRole("button", { name: "Закрыть подробности" }).click();
     if (active.source === "Complete Journey 2.0") {
-      assert.equal(await page.getByRole("button", { name: "Подробности: Показатели VIP" }).count(), 0);
-      await seen(page.locator("[data-widget-id='vip']").getByText("Всего VIP"));
-      await seen(page.locator("[data-widget-id='vip']").getByText("В зоне риска"));
+      const vipWidget = page.locator("[data-widget-id='vip']");
+      await seen(vipWidget.getByRole("button", { name: "Подробности: Показатели VIP" }));
+      await seen(vipWidget.getByText("Всего VIP"));
+      await seen(vipWidget.getByText("В зоне риска"));
       await nav(page, "Клиенты").click();
       await seen(page.getByRole("heading", { name: `Человек #${client}` }));
       await seen(page.getByRole("table", { name: "Таблица RFM покупателей" }));
       await nav(page, "Корзины").click();
       await seen(page.getByLabel("Человек", { exact: true }));
       const detail = active.details[client];
+      if (detail.categories.length > 1) {
+        const categories = [...detail.categories].sort((a, b) => Math.max(b.last, b.prior ?? 0) - Math.max(a.last, a.prior ?? 0));
+        const summary = page.locator(".basket-chart-details-content");
+        const chart = page.locator(".recharts-wrapper");
+        const surface = chart.locator(".recharts-surface");
+        await seen(summary.getByText(categories[0].category, { exact: true }));
+        await surface.focus();
+        await surface.press("ArrowLeft");
+        await seen(summary.getByText(categories[1].category, { exact: true }));
+        assert.equal(await chart.locator(".recharts-tooltip-wrapper").count(), 0);
+        const graph = await chart.boundingBox(), values = await summary.boundingBox();
+        assert.ok(values.y >= graph.y + graph.height - 1, "Суммы категории должны быть ниже графика");
+      }
       if (detail.lines?.length) {
         await page.locator(".basket-lines summary").click();
         const headers = await page.getByRole("table", { name: "Товарные строки чека" }).getByRole("columnheader").allTextContents();
-        assert.deepEqual(headers, ["id_строки", "номер_чека", "дата_время", "точка_питания", "блюдо", "категория", "количество", "цена_за_единицу", "сумма_строки"]);
+        assert.deepEqual(headers, receiptHeaders);
         const first = detail.lines[0];
         const cells = (await page.locator(".basket-lines tbody tr").first().locator("td").allTextContents()).map(normalized);
         assert.equal(cells[0], String(first.source_row));
@@ -416,7 +533,7 @@ test("Историческая проверка, приоритеты и вос�
     const receipts = page.getByRole("table", { name: "Товарные строки чека" });
     if (await page.locator(".basket-lines summary").count()) await page.locator(".basket-lines summary").click();
     await seen(receipts);
-    assert.deepEqual(await receipts.getByRole("columnheader").allTextContents(), ["id_строки", "номер_чека", "дата_время", "точка_питания", "блюдо", "категория", "количество", "цена_за_единицу", "сумма_строки"]);
+    assert.deepEqual(await receipts.getByRole("columnheader").allTextContents(), receiptHeaders);
     await page.goBack();
     await page.goBack();
     await seen(page.getByRole("heading", { name: "Приоритетные покупатели" }));
@@ -474,6 +591,10 @@ test("Виджеты обзора: компактная сетка, границ
     assert.equal(await page.getByRole("region", { name: "Фильтры обзора" }).count(), 0);
     await page.getByRole("button", { name: "Добавить виджет" }).click();
     await seen(page.getByText("Включено 6 из 9", { exact: true }));
+    const catalog = page.locator(".widget-catalog");
+    assert.equal(await catalog.locator("input, select").count(), 0, "Каталог не должен содержать контролы ширины или высоты");
+    assert.equal(await catalog.getByText(/^(Ширина|Высота)$/).count(), 0, "В каталоге не показываются настройки размера");
+    assert.equal(await catalog.getByRole("switch").count(), 9, "Переключатели виджетов остаются в каталоге");
     const monthSwitch = page.getByRole("switch", { name: "Сравнение месяцев" });
     const switchTrack = await monthSwitch.locator(".widget-switch-track").boundingBox();
     assert.ok(switchTrack);
@@ -493,6 +614,16 @@ test("Виджеты обзора: компактная сетка, границ
     await page.getByRole("button", { name: "Готово" }).click();
     const width = () => card.locator('[data-resize-edge="right"]').getAttribute("aria-valuenow");
     const height = () => card.locator('[data-resize-edge="bottom"]').getAttribute("aria-valuenow");
+    const cardRects = () => cards.evaluateAll(nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect();
+      return { id: node.dataset.widgetId, x: rect.x, y: rect.y, width: rect.width, height: rect.height, bottom: rect.bottom };
+    }));
+    const rowPeer = async () => {
+      const rects = await cardRects();
+      const active = rects.find(item => item.id === "frequency");
+      return rects.filter(item => item.id !== "frequency" && Math.abs(item.y - active.y) <= 2)
+        .sort((a, b) => Math.abs(a.x - active.x) - Math.abs(b.x - active.x))[0];
+    };
     const dragEdge = async (edge, dx, dy, cancel = false) => {
       const handle = card.locator(`[data-resize-edge="${edge}"]`);
       await handle.scrollIntoViewIfNeeded();
@@ -500,28 +631,72 @@ test("Виджеты обзора: компактная сетка, границ
       assert.ok(box);
       const initialBox = await card.boundingBox();
       const initialStorage = await storage();
-      const initialCards = await cards.evaluateAll(nodes => nodes.map(node => { const rect = node.getBoundingClientRect(); return [rect.x, rect.y, rect.width, rect.height]; }));
+      const initialCards = await cardRects();
+      const peer = edge === "bottom" || edge === "corner" ? await rowPeer() : undefined;
+      if (edge === "bottom") assert.ok(peer, "Частота покупок должна иметь соседнюю карточку в своей строке");
+      const peerBox = peer && await page.locator(`[data-widget-id="${peer.id}"]`).boundingBox();
       const x = box.x + box.width / 2, y = box.y + box.height / 2;
       await page.mouse.move(x, y);
       await page.mouse.down();
-      await page.mouse.move(x + dx, y + dy, { steps: 5 });
-      const preview = page.locator("[data-resize-preview]");
-      await seen(preview);
-      assert.equal(await preview.getAttribute("aria-hidden"), "true");
-      assert.equal(await preview.locator("button, input, select, a[href], [tabindex]:not([tabindex='-1'])").count(), 0);
-      if (edge === "bottom" && dy > 0) {
-        const previewChart = preview.locator('svg[aria-label="Динамика частоты покупок"]');
-        await previewChart.waitFor({ state: "visible" });
-        assert.equal(await card.locator('svg[aria-label="Динамика частоты покупок"]').isVisible(), false);
-      }
+      const targetDy = edge === "bottom"
+        ? peer.bottom - initialBox.y - initialBox.height - 5
+        : dy;
+      await page.mouse.move(x + dx, y + targetDy, { steps: 5 });
+      await page.waitForFunction(edge => document.querySelector(".widget-board")?.getAttribute("data-resizing") === edge, edge);
       const during = await card.boundingBox();
-      assert.equal(during.width, initialBox.width, "Ширина карточки меняется во время перетаскивания");
-      assert.equal(during.height, initialBox.height, "Высота карточки меняется во время перетаскивания");
+      if (edge === "right") assert.ok(during.width > initialBox.width + 20, "Ширина карточки должна меняться во время перетаскивания");
+      if (edge === "bottom" || edge === "corner") {
+        if (edge === "bottom") {
+          await page.waitForFunction(peerId => {
+            const active = document.querySelector('[data-widget-id="frequency"]')?.getBoundingClientRect();
+            const peer = document.querySelector(`[data-widget-id="${peerId}"]`)?.getBoundingClientRect();
+            return active && peer && Math.abs(active.bottom - peer.bottom) <= 1;
+          }, peer.id);
+          const snapped = await card.boundingBox();
+          await page.mouse.move(x + dx, y + targetDy + 40, { steps: 3 });
+          await page.waitForFunction(({ peerId, bottom }) => {
+            const active = document.querySelector('[data-widget-id="frequency"]')?.getBoundingClientRect();
+            const peer = document.querySelector(`[data-widget-id="${peerId}"]`)?.getBoundingClientRect();
+            return active && peer && active.bottom > peer.bottom + 20 && Math.abs(active.bottom - bottom) > 20;
+          }, { peerId: peer.id, bottom: snapped.y + snapped.height });
+          await page.mouse.move(x + dx, y + targetDy + 10, { steps: 3 });
+          await page.waitForFunction(peerId => {
+            const active = document.querySelector('[data-widget-id="frequency"]')?.getBoundingClientRect();
+            const peer = document.querySelector(`[data-widget-id="${peerId}"]`)?.getBoundingClientRect();
+            return active && peer && Math.abs(active.bottom - peer.bottom) <= 1;
+          }, peer.id);
+        }
+        assert.ok((await card.boundingBox()).height > initialBox.height + 20, "Высота карточки меняется во время перетаскивания");
+        assert.deepEqual(await page.locator(`[data-widget-id="${peer.id}"]`).boundingBox(), peerBox,
+          "Соседняя карточка не должна менять геометрию");
+        assert.equal(await card.locator('svg[aria-label="Динамика частоты покупок"]').isVisible(), true,
+          "Содержимое карточки должно адаптироваться во время изменения высоты");
+      }
       assert.equal(await storage(), initialStorage, "Настройки записаны до отпускания границы");
-      assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => { const rect = node.getBoundingClientRect(); return [rect.x, rect.y, rect.width, rect.height]; })), initialCards, "Сетка изменилась во время перетаскивания");
-      if (cancel) await page.keyboard.press("Escape");
+      const preview = await card.boundingBox();
+      if (cancel) {
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => !document.querySelector(".widget-board")?.hasAttribute("data-resizing"));
+        const restored = await cardRects();
+        assert.deepEqual(restored, initialCards, "Escape восстанавливает положение и размеры карточек");
+        assert.equal(await storage(), initialStorage, "Отмена не записывает настройки");
+      }
       await page.mouse.up();
-      await page.locator("[data-resize-preview]").waitFor({ state: "hidden" });
+      await page.waitForFunction(() => !document.querySelector(".widget-board")?.hasAttribute("data-resizing"));
+      if (!cancel && edge === "bottom") {
+        await page.waitForFunction(peerId => {
+          const active = document.querySelector('[data-widget-id="frequency"]')?.getBoundingClientRect();
+          const peer = document.querySelector(`[data-widget-id="${peerId}"]`)?.getBoundingClientRect();
+          return active && peer && Math.abs(active.bottom - peer.bottom) <= 1;
+        }, peer.id);
+        assert.deepEqual(await card.boundingBox(), preview, "После отпускания сохраняется размер, показанный во время жеста");
+        const committedStorage = await storage();
+        assert.notEqual(committedStorage, initialStorage, "Новые настройки сохраняются после отпускания границы");
+        const beforeSettings = JSON.parse(initialStorage), afterSettings = JSON.parse(committedStorage);
+        for (const id of Object.keys(beforeSettings)) {
+          if (id !== "frequency") assert.deepEqual(afterSettings[id], beforeSettings[id], `Настройки ${id} остаются прежними`);
+        }
+      }
       return initialBox;
     };
     const originalWidth = await width();
@@ -529,6 +704,12 @@ test("Виджеты обзора: компактная сетка, границ
     assert.equal(await width(), originalWidth);
     await dragEdge("right", 150, 0);
     assert.ok(Number(await width()) > Number(originalWidth));
+    const peerForSnap = await rowPeer();
+    const peerCard = page.locator(`[data-widget-id="${peerForSnap.id}"]`);
+    const peerBottom = peerCard.locator('[data-resize-edge="bottom"]');
+    for (let i = 0; i < 5; i++) await peerBottom.press("ArrowDown");
+    assert.ok(Number(await peerBottom.getAttribute("aria-valuenow")) >= 268,
+      "Соседнюю карточку можно увеличить клавиатурой для проверки прилипания");
     const originalHeight = await height();
     await dragEdge("bottom", 0, 80);
     assert.ok(Number(await height()) > Number(originalHeight));
@@ -541,12 +722,13 @@ test("Виджеты обзора: компактная сетка, границ
     for (let i = 0; i < 15; i++) await bottom.press("ArrowUp");
     assert.equal(await card.getByLabel("Динамика частоты покупок").isVisible(), false);
     const basket = page.locator('[data-widget-id="basket"]');
-    await page.getByRole("button", { name: "Добавить виджет" }).click();
-    const basketHeight = page.getByLabel("Минимальная высота: Изменение корзины");
-    await basketHeight.fill("440");
-    const tallRows = await basket.locator(".widget-card-content li:visible").count();
-    await basketHeight.fill("128");
+    const basketBottom = basket.locator('[data-resize-edge="bottom"]');
+    const basketHeight = async () => Number(await basketBottom.getAttribute("aria-valuenow"));
+    for (let i = Math.ceil(((await basketHeight()) - 128) / 20); i > 0; i--) await basketBottom.press("ArrowUp");
     const shortRows = await basket.locator(".widget-card-content li:visible").count();
+    for (let i = Math.ceil((440 - await basketHeight()) / 20); i > 0; i--) await basketBottom.press("ArrowDown");
+    await page.waitForFunction(() => Number(document.querySelector('[data-widget-id="basket"] [data-resize-edge="bottom"]')?.getAttribute("aria-valuenow")) === 440);
+    const tallRows = await basket.locator(".widget-card-content li:visible").count();
     assert.ok(tallRows > shortRows, `Корзина: высоких строк ${tallRows}, низких ${shortRows}`);
     const resizedWidth = await width(), resizedHeight = await height();
     await page.reload();
@@ -579,8 +761,13 @@ test("Виджеты обзора: компактная сетка, границ
       const x = box.x + box.width / 2, y = box.y + box.height / 2;
       await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
       await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + 90 }] });
-      await seen(page.locator("[data-resize-preview] svg[aria-label='Динамика частоты покупок']"));
-      assert.equal((await card.boundingBox()).height, before.height);
+      await page.waitForFunction(() => document.querySelector(".widget-board")?.getAttribute("data-resizing") === "bottom");
+      await page.waitForFunction(({ initialHeight }) => {
+        const card = document.querySelector('[data-widget-id="frequency"]');
+        return card && card.getBoundingClientRect().height > initialHeight + 20 && card.querySelector('svg[aria-label="Динамика частоты покупок"]')?.getClientRects().length;
+      }, { initialHeight: before.height });
+      assert.ok((await card.boundingBox()).height > before.height);
+      assert.equal(await card.getByLabel("Динамика частоты покупок").isVisible(), true);
       await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       await seen(card.getByLabel("Динамика частоты покупок"));
       assert.ok((await card.boundingBox()).height > before.height);

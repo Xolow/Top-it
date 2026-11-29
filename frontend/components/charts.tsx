@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { Category, Slice, Visit } from "../data/types";
 
@@ -71,17 +72,29 @@ export function TrendChart({ trend }: { trend: Slice["trend"] }) {
 }
 
 export function BasketChart({ categories }: { categories: Category[] }) {
-  return <div className="min-w-0" style={{ height: Math.max(240, categories.length * 48) }}>
-    <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-      <BarChart data={categories} layout="vertical" margin={{ top: 4, right: 8, bottom: 0, left: 4 }} barGap={3} barCategoryGap={14}>
-        <CartesianGrid horizontal={false} stroke="var(--report-border)" />
-        <XAxis type="number" tickFormatter={rubleTick} tick={axis} tickLine={false} axisLine={false} tickCount={4} />
-        <YAxis dataKey="category" type="category" width={168} interval={0} tick={CategoryTick} axisLine={false} tickLine={false} />
-        <Tooltip content={<ChartTip />} wrapperStyle={tipShell} cursor={{ fill: "var(--report-tint)" }} />
-        <Bar dataKey="prior" name="Ранее, в среднем" fill="var(--chart-baseline)" maxBarSize={8} isAnimationActive={false} />
-        <Bar dataKey="last" name="Последний чек" fill={ink} maxBarSize={8} isAnimationActive={false} />
-      </BarChart>
-    </ResponsiveContainer>
+  const [detailsElement, setDetailsElement] = useState<HTMLDivElement | null>(null);
+  return <div className="min-w-0">
+    <div style={{ height: Math.max(240, categories.length * 48) }}>
+      <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+        <BarChart data={categories} layout="vertical" margin={{ top: 4, right: 8, bottom: 0, left: 4 }} barGap={3} barCategoryGap={14}>
+          <CartesianGrid horizontal={false} stroke="var(--report-border)" />
+          <XAxis type="number" tickFormatter={rubleTick} tick={axis} tickLine={false} axisLine={false} tickCount={4} />
+          <YAxis dataKey="category" type="category" width={168} interval={0} tick={CategoryTick} axisLine={false} tickLine={false} />
+          {detailsElement && <Tooltip portal={detailsElement} defaultIndex={0} filterNull={false} cursor={{ fill: "var(--report-tint)" }} content={({ active, payload }) => {
+            const category = payload?.[0]?.payload as Category | undefined;
+            if (!active || !category) return null;
+            return <div className="basket-chart-details-content">
+              <strong>{category.category}</strong>
+              <span><i style={{ background: "var(--chart-baseline)" }} />Ранее, в среднем: <b>{money(category.prior)}</b></span>
+              <span><i style={{ background: ink }} />Последний чек: <b>{money(category.last)}</b></span>
+            </div>;
+          }} />}
+          <Bar dataKey="prior" name="Ранее, в среднем" fill="var(--chart-baseline)" maxBarSize={8} isAnimationActive={false} />
+          <Bar dataKey="last" name="Последний чек" fill={ink} maxBarSize={8} isAnimationActive={false} />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+    <div className="basket-chart-details" ref={setDetailsElement} role="group" aria-label="Суммы выбранной категории" aria-live="polite" />
   </div>;
 }
 

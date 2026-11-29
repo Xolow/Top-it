@@ -31,20 +31,9 @@
   .widget-catalog-options::-webkit-scrollbar-thumb { background: var(--menu-accent); }
   .widget-catalog-options::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 }
-.widget-catalog-item { display: grid; gap: 8px; min-width: 0; }
-.widget-size-row { display: flex; flex-wrap: wrap; gap: 8px 12px; }
-.widget-size-field {
-  display: flex; align-items: center; gap: 8px; min-width: 0;
-  color: var(--report-muted); font-size: .875rem; font-weight: 500; line-height: 1.5;
-}
-.widget-size-input { display: flex; width: 6.5rem; min-width: 0; }
-.widget-size-input select, .widget-size-input input {
-  width: 100%; min-height: 2.75rem; padding: 8px 12px; border: 0; background: transparent;
-  color: var(--report-ink); font: inherit; font-size: .875rem; font-weight: 500; line-height: 1.5;
-}
 .widget-choice {
   position: relative; isolation: isolate; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  min-height: 2.75rem; padding: 8px 12px; color: var(--report-muted);
+  min-width: 0; min-height: 2.75rem; padding: 8px 12px; color: var(--report-muted);
   font-size: .875rem; font-weight: 500; line-height: 1.5; text-align: left; cursor: pointer;
 }
 .widget-choice::before {
@@ -87,23 +76,21 @@
   --widget-padding-block: .82rem;
   --widget-padding-inline: .9rem;
   --widget-body-min-height: 5rem;
-  position: relative; grid-column: span var(--widget-width);
+  position: relative; display: grid; grid-column: span var(--widget-live-width, var(--widget-width));
   border: var(--widget-border-width) solid var(--report-border); background: var(--report-surface);
   font-variant-numeric: tabular-nums;
 }
 .widget-card-main {
   display: grid; grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(var(--widget-body-min-height), 1fr);
-  min-height: var(--widget-height);
+  min-height: var(--widget-live-height, var(--widget-height));
   gap: .55rem; padding: var(--widget-padding-block) var(--widget-padding-inline);
 }
-.widget-card[data-height-custom] .widget-card-main { height: var(--widget-height); }
 .widget-card-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: .3rem; }
 .widget-card-heading h2 { min-width: 0; margin-top: .17rem; font-family: var(--report-display); font-size: .86rem; line-height: 1.35; letter-spacing: -.04em; font-weight: 650; text-wrap: balance; overflow-wrap: anywhere; }
 .widget-detail-control { flex: 0 0 auto; min-height: 1.85rem; min-width: 1.85rem; padding: .18rem; }
 .widget-card-content { container: widget-body / size; overflow: auto; }
 .widget-card[data-resize-source] { --frame-fill: var(--report-tint); }
-.widget-card[data-resize-source] > .widget-card-main { visibility: hidden; }
 .widget-edge { position: absolute; z-index: 1; touch-action: none; }
 .widget-edge-left, .widget-edge-right { width: .5rem; cursor: ew-resize; }
 .widget-edge-left { inset: .75rem auto 1.5rem -.25rem; }
@@ -115,11 +102,6 @@
 }
 .widget-edge-corner:hover { color: var(--report-accent-text); }
 .widget-grip { display: block; width: .75rem; height: .75rem; }
-.widget-resize-preview {
-  position: absolute; z-index: 3; grid-column: auto; pointer-events: none; contain: layout paint;
-  box-shadow: 0 5px 12px rgb(44 36 31 / 7%);
-}
-.widget-resize-preview[hidden] { display: none; }
 .widget-detail {
   position: fixed; inset: 0 0 0 auto; margin: 0 0 0 auto; padding: 0; width: min(58rem, 100%);
   max-width: none; height: 100dvh; max-height: none; border: 0;
@@ -150,7 +132,7 @@
   .widget-card[data-widget-id] { grid-column: span 1; }
   .widget-card-heading h2 { font-family: inherit; font-size: .9rem; letter-spacing: 0; }
   .widget-card:is([data-widget-id="revenue"],[data-widget-id="buyers"]) { grid-column: 1 / -1; }
-  .widget-width-control, .widget-edge-left, .widget-edge-right { display: none !important; }
+  .widget-edge-left, .widget-edge-right { display: none !important; }
   .widget-card .widget-edge-bottom { height: 1rem; bottom: -.47rem; }
   .widget-detail-body { padding: .65rem .7rem 1rem; }
 }
@@ -158,5 +140,5 @@
 @container widget-shelf (max-width: 21rem) {
   .widget-board { grid-template-columns: minmax(0, 1fr); }
   .widget-board .widget-card[data-widget-id] { grid-column: 1 / -1; }
-  .widget-width-control, .widget-edge-left, .widget-edge-right { display: none !important; }
+  .widget-edge-left, .widget-edge-right { display: none !important; }
 }

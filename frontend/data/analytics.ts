@@ -2,7 +2,7 @@ import { createReadStream, createWriteStream, rmSync } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import type {
@@ -419,6 +419,18 @@ function displayCents(value: number) {
   return Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON) * 100);
 }
 
+function publishedReceipt(
+  row: Record<string, SQLOutputValue>,
+  money: ReturnType<typeof rubles>,
+): ScopedReceipt {
+  return {
+    id: String(row.basket_id),
+    day: String(row.day),
+    store: String(row.store_id),
+    sales: money(Number(row.cents)),
+  };
+}
+
 export async function buyerEvidence(
   snapshot: Slice,
   path: string | undefined,
@@ -427,10 +439,13 @@ export async function buyerEvidence(
   requestedReceipt?: string
 ): Promise<BuyerEvidence | undefined> {
   const db = await publishedAnalytics(snapshot, path);
-  if (!db || !snapshot.comparison) return undefined;
+  const { comparison } = snapshot;
+  if (!db || !comparison) return undefined;
   const money = rubles(snapshot);
-  const { sql, bindings } = scopedReceipts(snapshot.comparison, filters);
-  const totals = db.database.prepare(`${sql} SELECT * FROM buyers WHERE id = ?`).get(...bindings, id) as
+  const { sql, bindings } = scopedReceipts(comparison, filters);
+  const totals = (requestedReceipt === undefined
+    ? db.database.prepare(`${sql} SELECT * FROM buyers WHERE id = ?`).get(...bindings, id)
+    : undefined) as
     | BuyerTotals
     | undefined;
   const result: BuyerEvidence = {
@@ -441,34 +456,43 @@ export async function buyerEvidence(
     receipts: [],
     lines: [],
   };
-  if (!totals) return result;
-  const receiptRows = db.database
-    .prepare(
-      `${sql} SELECT basket_id, day, store_id, cents FROM scoped WHERE household_id = ?
-    ORDER BY day DESC, length(basket_id) DESC, basket_id DESC`
-    )
-    .all(...bindings, id);
-  const receipt = (row: (typeof receiptRows)[number]) => ({
-    id: String(row.basket_id),
-    day: String(row.day),
-    store: String(row.store_id),
-    sales: money(Number(row.cents)),
-  });
-  result.receipts = receiptRows.map(receipt);
-  const categoryRows = db.database
-    .prepare(
-      `${sql}
-    SELECT rc.category AS id, coalesce(sum(rc.cents) FILTER (WHERE s.period = 0), 0) AS baseline,
-      coalesce(sum(rc.cents) FILTER (WHERE s.period = 1), 0) AS current
-    FROM scoped AS s INNER JOIN receipt_categories AS rc ON rc.basket_id = s.basket_id
-    WHERE s.household_id = ?${filters.category ? " AND rc.category = ?" : ""} GROUP BY rc.category`
-    )
-    .all(...bindings, id, ...(filters.category ? [filters.category] : [])) as Change[];
-  result.categories = strongest(
-    categoryRows.map((row) => movement(row, row.id, money)),
-    categoryRows.length
-  );
-  result.selected = result.receipts.find((item) => item.id === requestedReceipt) ?? result.receipts[0];
+  if (requestedReceipt !== undefined) {
+    let row = db.database.prepare(`${sql}
+      SELECT basket_id, day, store_id, cents FROM scoped WHERE household_id = ? AND basket_id = ? AND day <= ?
+    `).get(...bindings, id, requestedReceipt, snapshot.day);
+    if (!row && !filters.store && !filters.category) {
+      // The unfiltered snapshot can include recent visits before the comparison window.
+      const visit = snapshot.details[id]?.visits.find(({ receipt, day }) =>
+        receipt === requestedReceipt && day < comparison.baseline_start && day <= snapshot.day);
+      if (visit) {
+        row = db.database.prepare(`SELECT basket_id, day, store_id, cents FROM receipts
+          WHERE household_id = ? AND basket_id = ? AND day = ?`).get(id, requestedReceipt, visit.day);
+      }
+    }
+    if (row) result.selected = publishedReceipt(row, money);
+  } else if (totals) {
+    const receiptRows = db.database
+      .prepare(
+        `${sql} SELECT basket_id, day, store_id, cents FROM scoped WHERE household_id = ?
+      ORDER BY day DESC, length(basket_id) DESC, basket_id DESC`
+      )
+      .all(...bindings, id);
+    result.receipts = receiptRows.map(row => publishedReceipt(row, money));
+    const categoryRows = db.database
+      .prepare(
+        `${sql}
+      SELECT rc.category AS id, coalesce(sum(rc.cents) FILTER (WHERE s.period = 0), 0) AS baseline,
+        coalesce(sum(rc.cents) FILTER (WHERE s.period = 1), 0) AS current
+      FROM scoped AS s INNER JOIN receipt_categories AS rc ON rc.basket_id = s.basket_id
+      WHERE s.household_id = ?${filters.category ? " AND rc.category = ?" : ""} GROUP BY rc.category`
+      )
+      .all(...bindings, id, ...(filters.category ? [filters.category] : [])) as Change[];
+    result.categories = strongest(
+      categoryRows.map((row) => movement(row, row.id, money)),
+      categoryRows.length
+    );
+    result.selected = result.receipts[0];
+  }
   if (!result.selected) return result;
   const { selected } = result;
   const lines = db.database

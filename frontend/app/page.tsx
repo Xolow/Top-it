@@ -7,6 +7,7 @@ import { buildContext, loadPulse, topCategory, topStore } from "../data/pulse/lo
 import { readPulseQuery, type PulseView } from "../data/pulse/view.ts";
 import { defaultHousehold, readSnapshots } from "../data/snapshots";
 import type { ValidationRow } from "../data/insights-types";
+import type { Detail } from "../data/types";
 import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +15,17 @@ export const runtime = "nodejs";
 
 type Filters = Record<string, string | string[] | undefined>;
 const reportSections = new Set(["leadership", "priorities", "retention", "validation", ...PULSE_KEYS]);
+
+function legacyReceipt(detail: Detail | undefined, id: string, day: string) {
+  const totals = detail?.totals?.basket_id === id ? detail.totals : undefined;
+  const visit = detail?.visits.find(visit => visit.receipt === id);
+  const purchaseDay = totals?.purchase_day ?? visit?.day;
+  const sales = totals?.last_sales ?? visit?.value;
+  if (!purchaseDay || purchaseDay > day || sales == null) return undefined;
+  const lines = detail?.lines?.filter(line => line.basket_id === id || (totals && line.basket_id == null)) ?? [];
+  if (!totals && !lines.length) return undefined;
+  return { id, day: purchaseDay, store: lines.find(line => line.store_id)?.store_id ?? "", sales, lines };
+}
 
 export default async function Page({ searchParams }: { searchParams: Promise<Filters> }) {
   const [search, { slices, snapshotPath, snapshotError }] = await Promise.all([searchParams, readSnapshots()]);
@@ -68,8 +80,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
     : undefined;
   const isScoped = Boolean(filters.store || filters.category);
   const evidenceId = requestedId ?? selected?.id;
+  const requestedReceipt = section === "baskets" ? params.get("receipt") ?? undefined : undefined;
   const shouldReadEvidence = evidenceId && (section === "clients" || section === "baskets")
-    && (isScoped || params.get("drill") === "1" || params.has("receipt"));
+    && (isScoped || params.get("drill") === "1" || requestedReceipt !== undefined);
   const validationRows: ValidationRow[] = section === "validation" ? compatible.slice().reverse().flatMap(slice => {
     if (!slice.validation || slice.run_id !== snapshot.run_id) return [];
     const { from, through, available, reason, rfm, recency } = slice.validation;
@@ -81,7 +94,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
   const [overview, leadership, evidence, priorities, pulse] = await Promise.all([
     section === "overview" ? overviewReport(snapshot, snapshotPath) : undefined,
     wantsLeadership ? leadershipReport(snapshot, snapshotPath, filters) : undefined,
-    shouldReadEvidence ? buyerEvidence(snapshot, snapshotPath, filters, evidenceId, params.get("receipt") ?? undefined) : undefined,
+    shouldReadEvidence ? buyerEvidence(snapshot, snapshotPath, filters, evidenceId, requestedReceipt) : undefined,
     section === "priorities" && snapshot.validation
       ? scopedPriorityIds(snapshot, snapshotPath, filters)
         .then(ids => priorityRows(snapshot, filters, ids))
@@ -102,8 +115,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
   ]);
 
   const detail = selected && !evidence ? details[selected.id] : undefined;
-  const displayedDetail = detail && (section === "overview" ? { visits: [], categories: detail.categories }
-    : section === "clients" ? { visits: detail.visits, categories: [] } : detail);
+  const exactReceipt = requestedReceipt === undefined ? undefined : {
+    id: requestedReceipt,
+    buyerId: evidenceId,
+    data: evidence?.selected ? { ...evidence.selected, lines: evidence.lines }
+      : !evidence && !isScoped ? legacyReceipt(detail, requestedReceipt, snapshot.day) : undefined,
+  };
+  const displayedDetail = !exactReceipt && detail ? (section === "overview" ? { visits: [], categories: detail.categories }
+    : section === "clients" ? { visits: detail.visits, categories: [] } : detail) : undefined;
 
   return (
     <Dashboard data={{ ...metadata, people: includesPeople ? people : [] }} detail={displayedDetail}
@@ -111,7 +130,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Fil
       unavailableClient={includesPeople && requestedId && !selected && !evidence ? requestedId : undefined}
       dates={compatible.map(({ day }) => day)}
       comparisons={Object.fromEntries(compatible.flatMap(slice => slice.comparison ? [[slice.day, slice.comparison]] : []))}
-      initialSection={section} filters={filters} overview={overview} leadership={leadership} evidence={evidence}
+      initialSection={section} filters={filters} overview={overview} leadership={leadership}
+      evidence={exactReceipt ? undefined : evidence} exactReceipt={exactReceipt}
       validationRows={validationRows} priorities={priorities} pulse={pulse} />
   );
 }
